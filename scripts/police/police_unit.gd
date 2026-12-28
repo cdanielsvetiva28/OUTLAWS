@@ -103,6 +103,8 @@ func _physics_process(dt: float) -> void:
 		_think = THINK
 		_choose()
 	var goal := dispatch.last_seen if state == State.LOST_CONTACT else target.global_position
+	if post.get("moving", false):
+		goal = car.global_position + post.dir * 420.0  # keep rolling along the same street
 	nav.update(car.global_position, goal, dt)
 	var v := maxf(car.speed, 0.0)
 	var offset := _keep_apart(v)

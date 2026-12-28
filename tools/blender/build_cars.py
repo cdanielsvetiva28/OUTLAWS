@@ -230,7 +230,7 @@ class Skin:
             d = Vector((b[0]-a[0], b[1]-a[1]))
             n = Vector((-d.y, d.x)).normalized()*w/2
             c = [(a[0]+n.x, a[1]+n.y), (b[0]+n.x, b[1]+n.y), (b[0]-n.x, b[1]-n.y), (a[0]-n.x, a[1]-n.y)]
-            out += self.quad(axis, sign, c, m, nu=max(4, int(d.length/.05)), nv=1, off=.0045, mirror=mirror)
+            out += self.quad(axis, sign, c, m, nu=max(4, int(d.length/.018)), nv=1, off=.0052, mirror=mirror)
         return out
 
 

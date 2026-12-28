@@ -22,6 +22,9 @@ var _siren: Array[OmniLight3D] = []
 var _siren_audio: AudioStreamPlayer3D
 var _spec: Dictionary
 var _t := 0.0
+var dirt := 0.0
+var hits := PackedVector4Array()  ## xyz in car space, w severity: read by the paint shader
+var _hit_rest := 0.0
 
 
 func build(spec: Dictionary, colour: Color, owner_car: Vehicle = null) -> void:
@@ -36,6 +39,8 @@ func build(spec: Dictionary, colour: Color, owner_car: Vehicle = null) -> void:
 	body.transform = Transform3D.IDENTITY
 	paint_mat = ShaderMaterial.new()
 	paint_mat.shader = PAINT
+	paint_mat.set_shader_parameter("grunge", load("res://assets/textures/puddle_noise.png"))
+	paint_mat.set_shader_parameter("axles", Vector2(spec.axles[0], spec.axles[1]))
 	apply_paint(colour, Game.save.clearcoat if car == null or car.is_player else 1.0, Game.save.coat_gloss if car == null or car.is_player else 0.95, Game.save.flake if car == null or car.is_player else 0.35)
 	_dress(body)
 	for i in 4:
@@ -260,14 +265,45 @@ func _make_sparks() -> GPUParticles3D:
 	return p
 
 
-func _physics_process(_dt: float) -> void:
+## Records an impact: it dents the panel and scratches through the paint. Nearby hits add up, old ones make room.
+func add_damage(at: Vector3, severity: float) -> void:
+	severity = clampf(severity, 0.0, 1.0)
+	for i in hits.size():
+		var h := hits[i]
+		if Vector3(h.x, h.y, h.z).distance_to(at) < 0.35:
+			hits[i] = Vector4(h.x, h.y, h.z, minf(h.w + severity * 0.6, 1.0))
+			_send_hits()
+			return
+	if hits.size() == 8:
+		hits.remove_at(0)
+	hits.append(Vector4(at.x, at.y, at.z, severity))
+	_send_hits()
+
+
+func _send_hits() -> void:
+	var full := hits.duplicate()
+	full.resize(8)
+	paint_mat.set_shader_parameter("hits", full)
+
+
+func _physics_process(dt: float) -> void:
 	if car == null or _sparks == null:
 		return
+	_hit_rest = maxf(_hit_rest - dt, 0.0)
+	if car.is_player:
+		# wet roads throw up more film
+		dirt = minf(dirt + absf(car.speed) * dt * (0.00002 if _spray.is_empty() else 0.00005), 0.85)
+		paint_mat.set_shader_parameter("dirt", dirt)
+		paint_mat.set_shader_parameter("airflow", absf(car.speed))
 	var st := PhysicsServer3D.body_get_direct_state(car.get_rid())
 	var on := false
 	if st and absf(car.speed) > 7.0:
 		for i in st.get_contact_count():
 			if absf(st.get_contact_local_normal(i).y) < 0.5:
+				var blow := st.get_contact_impulse(i).length() / car.mass  # change of speed, m/s
+				if blow > 1.2 and _hit_rest <= 0.0:
+					_hit_rest = 0.15
+					add_damage(car.to_local(st.get_contact_collider_position(i)), 0.25 + blow * 0.06)
 				_sparks.global_position = st.get_contact_collider_position(i)
 				on = true
 				break

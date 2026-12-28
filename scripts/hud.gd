@@ -35,16 +35,19 @@ func bind(r: Race) -> void:
 		r.dispatch.radio.connect(func(_id: StringName, t: String) -> void:
 			_radio = t
 			_radio_t = 3.6)
-	var lo := Vector2(INF, INF)
-	var hi := -lo
-	for i in range(0, r.track.count, 3):
-		var p := Vector2(r.track.pos[i].x, r.track.pos[i].z)
-		_map.append(p)
-		lo = lo.min(p)
-		hi = hi.max(p)
-	_map.append(_map[0])
-	_lo = (lo + hi) * 0.5
-	_scale = 230.0 / maxf(hi.x - lo.x, hi.y - lo.y)
+	if r.world:
+		_scale = 230.0 / 1600.0
+	else:
+		var lo := Vector2(INF, INF)
+		var hi := -lo
+		for i in range(0, r.track.count, 3):
+			var p := Vector2(r.track.pos[i].x, r.track.pos[i].z)
+			_map.append(p)
+			lo = lo.min(p)
+			hi = hi.max(p)
+		_map.append(_map[0])
+		_lo = (lo + hi) * 0.5
+		_scale = 230.0 / maxf(hi.x - lo.x, hi.y - lo.y)
 	_blur = ColorRect.new()
 	_blur.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -97,7 +100,7 @@ func _draw() -> void:
 			var w := black.get_string_size(str(race.me.place), HORIZONTAL_ALIGNMENT_LEFT, -1, 130).x
 			_text(bold, Vector2(70 + w, 92), ["ST", "ND", "RD"][race.me.place - 1] if race.me.place < 4 else "TH", 38, INK)
 			_text(body, Vector2(70 + w, 138), "OF %d" % race.racers.size(), 34, DIM)
-		if race.kind != Race.Kind.CRUISE:
+		if race.kind < Race.Kind.CRUISE:
 			_text(bold, Vector2(size.x - 60, 84), "LAP %d / %d" % [mini(race.me.lap + 1, race.laps), race.laps], 44, INK, R)
 			_text(bold, Vector2(size.x - 60, 128), Game.clock(race.clock - race.me.lap_start) if race.state == Race.State.RUN else "0:00.00", 38, DIM, R)
 			_text(body, Vector2(size.x - 60, 166), "BEST  " + Game.clock(race.me.best), 30, DIM, R)
@@ -167,22 +170,52 @@ func _gauge(c: Vehicle, at: Vector2) -> void:
 
 
 func _minimap(at: Vector2) -> void:
-	var pts := PackedVector2Array()
-	for p in _map:
-		pts.append(at + (p - _lo) * _scale)
-	draw_polyline(pts, BACK, 14, true)
-	draw_polyline(pts, Color(INK, 0.8), 5, true)
+	if race.world:
+		_street_map(at)
+	else:
+		var pts := PackedVector2Array()
+		for p in _map:
+			pts.append(at + (p - _lo) * _scale)
+		draw_polyline(pts, BACK, 14, true)
+		draw_polyline(pts, Color(INK, 0.8), 5, true)
 	var dot := func(p: Vector3, col: Color, r: float) -> void:
 		var q := at + (Vector2(p.x, p.z) - _lo) * _scale
+		if q.distance_to(at) > 150.0:
+			return
 		draw_circle(q, r + 2.5, Color(0, 0, 0, 0.7))
 		draw_circle(q, r, col)
 	for z in race.zones:
-		dot.call(race.track.at(z.s + 75.0), Color("#b26bff"), 5.0)
+		dot.call(z.at if race.world else race.track.at(z.s + 75.0), Color("#b26bff"), 5.0)
 	for t in race.traps:
-		dot.call(race.track.at(t.s), Color("#7dff6a"), 5.0)
+		dot.call(t.at if race.world else race.track.at(t.s), Color("#7dff6a"), 5.0)
 	for e in race.racers:
 		if not is_same(e, race.me):
 			dot.call(e.car.global_position, Color("#ffd23a"), 5.0)
 	for e in race.cops:
 		dot.call(e.car.global_position, COLD if fmod(race.clock, 0.4) < 0.2 else Color("#ff2222"), 6.0)
 	dot.call(race.player.global_position, HOT, 8.0)
+
+
+## Free roam: the streets within 800 m, north up, centred on the player.
+func _street_map(at: Vector2) -> void:
+	var p := race.player.global_position
+	_lo = Vector2(p.x, p.z)
+	draw_circle(at, 140, BACK)
+	var plan := race.world.plan
+	var c := plan.cell_of(p)
+	var segs := PackedVector2Array()
+	for i in range(c.x - 5, c.x + 5):
+		for j in range(c.y - 5, c.y + 5):
+			for axis in 2:
+				if plan.road(i, j, axis):
+					var a := (Vector2(i, j) * WorldPlan.CELL - _lo) * _scale
+					var b := (Vector2(i + int(axis == 0), j + int(axis == 1)) * WorldPlan.CELL - _lo) * _scale
+					# cut the line to the dial
+					var hit := Geometry2D.segment_intersects_circle(a, b, Vector2.ZERO, 134.0)
+					var back := Geometry2D.segment_intersects_circle(b, a, Vector2.ZERO, 134.0)
+					if a.length() > 134.0 and hit < 0.0:
+						continue
+					segs.append(at + (a if a.length() <= 134.0 else a.lerp(b, hit)))
+					segs.append(at + (b if b.length() <= 134.0 else b.lerp(a, back)))
+	if not segs.is_empty():
+		draw_multiline(segs, Color(INK, 0.75), 3.0)

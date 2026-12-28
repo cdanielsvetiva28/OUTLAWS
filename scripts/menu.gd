@@ -4,7 +4,7 @@ extends Node3D
 
 signal launch(city: String, kind: int)
 
-const EVENTS := ["CIRCUIT", "TIME ATTACK", "FREE CRUISE"]
+const EVENTS := ["CIRCUIT", "TIME ATTACK", "FREE CRUISE", "OPEN WORLD"]
 const TABS := ["RACE", "GARAGE", "PARTS", "SETTINGS"]
 const WHY := ["", "", "OWNED", "BUY THE CAR FIRST", "MORE REP NEEDED", "NOT ENOUGH CREDITS", "FULLY UPGRADED", "PRICE CHANGED", "COULD NOT SAVE"]
 

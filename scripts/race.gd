@@ -6,7 +6,7 @@ signal finished(result: Dictionary)
 signal popup(text: String, points: int)
 signal message(text: String, hold: float)
 
-enum Kind { CIRCUIT, TIME_ATTACK, CRUISE }
+enum Kind { CIRCUIT, TIME_ATTACK, CRUISE, ROAM }
 enum State { GRID, RUN, DONE }
 
 const RIVALS := 5
@@ -19,6 +19,7 @@ var autopilot := false
 var track: Track
 var city: Dictionary
 var builder: CityBuilder
+var world: OpenWorld  ## the builder again in free roam, else null
 var rig: EnvironmentRig
 var player: Vehicle
 var camera: ChaseCamera
@@ -67,16 +68,29 @@ func _ready() -> void:
 	add_child(_voice)
 	_rng.randomize()
 	city = Game.cities[city_id]
-	laps = int(city.laps) if kind != Kind.CRUISE else 9999
-	track = Track.from_points(city.points)
+	laps = int(city.laps) if kind < Kind.CRUISE else 9999
 	rig = EnvironmentRig.new()
 	add_child(rig)
 	rig.setup(city_id, city)
-	builder = CityBuilder.new()
+	if kind == Kind.ROAM:
+		world = OpenWorld.new()
+		builder = world
+		rig.env.fog_density *= 0.12  # the skyline has to read from across the map
+	else:
+		track = Track.from_points(city.points)
+		builder = CityBuilder.new()
 	add_child(builder)
 	builder.build(city_id, city, track)
+	if world:
+		if autopilot:
+			track = Track.from_points(_tour())
+		world.preload_around(world.start().origin)
 	_spawn()
-	_find_features()
+	if world:
+		world.focus = player
+		_world_features()
+	else:
+		_find_features()
 	if Game.save.police and kind != Kind.TIME_ATTACK:
 		dispatch = PoliceDispatch.new(self)
 		add_child(dispatch)
@@ -85,6 +99,8 @@ func _ready() -> void:
 	_weather()
 	camera = ChaseCamera.new()
 	add_child(camera)
+	if world:
+		camera.reach = OpenWorld.FAR + 1000.0
 	camera.follow(player)
 	camera.shot = true
 	camera.current = true
@@ -111,7 +127,7 @@ func apply_quality() -> void:
 		_mirror = null
 	var fx: Array[CompositorEffect] = []
 	_rays = null
-	if Game.save.raytrace and RayLight.supported():
+	if Game.save.raytrace and world == null and RayLight.supported():
 		_rays = RayLight.new(builder.ray_triangles())
 		_rays.sun_dir = rig.sun.global_basis.z
 		_rays.sun_energy = city.sun_energy
@@ -167,9 +183,12 @@ func _spawn() -> void:
 			e.driver = d
 			e.car.add_child(d)
 		var back := Game.START_LINE - 7.0 - 7.5 * i
-		e.car.place(track.frame(back, -2.9 if i % 2 == 0 else 2.9, 0.12))
-		e.s = back
-		e.dist = back - Game.START_LINE
+		if world:
+			e.car.place(world.start())
+		else:
+			e.car.place(track.frame(back, -2.9 if i % 2 == 0 else 2.9, 0.12))
+			e.s = back
+			e.dist = back - Game.START_LINE
 		racers.append(e)
 	if autopilot:
 		me.driver = Driver.new(player, track, 1.0)
@@ -177,11 +196,16 @@ func _spawn() -> void:
 	player.hit.connect(_on_hit)
 	if Game.save.traffic and kind != Kind.TIME_ATTACK:
 		var side := -1.0 if city.drive_left else 1.0
-		var n := 10
+		var n := 14 if world else 10
 		for i in n:
 			var t := TrafficCar.new()
 			add_child(t)
 			var way := 1.0 if i % 2 == 0 else -1.0
+			if world:
+				var loop := _loop()
+				t.setup(loop, _hidden_spot(loop), side * _rng.randf_range(4.6, 5.2), 1.0, Color(city.traffic[_rng.randi() % city.traffic.size()]))
+				traffic.append(t)
+				continue
 			t.setup(track, Game.START_LINE + 260.0 + i * (track.length - 320.0) / n, side * way * _rng.randf_range(4.8, 5.6), way, Color(city.traffic[_rng.randi() % city.traffic.size()]))
 			traffic.append(t)
 	share_cars()
@@ -241,7 +265,7 @@ func _weather() -> void:
 
 func _process(_dt: float) -> void:
 	if _mirror and player:
-		var f := track.frame(me.s)
+		var f := Transform3D() if world else track.frame(me.s)
 		_mirror.plane_point = f.origin + Vector3.UP * 0.06
 		_mirror.plane_normal = f.basis.y
 	if _rays:
@@ -313,6 +337,8 @@ func _read_input(_dt: float) -> void:
 
 ## Unwrapped distance: going backwards over the line cannot earn a lap.
 func _advance(e: Dictionary) -> void:
+	if world:
+		return
 	var q := track.project(e.car.global_position, e.s)
 	var d := q.x - float(e.s)
 	if d > track.length * 0.5:
@@ -416,6 +442,8 @@ func _score(dt: float) -> void:
 	_chain_hold -= dt
 	if _chain_hold <= 0.0:
 		_bank()
+	if world:
+		return
 	var facing := -player.global_basis.z.dot(track.dir(me.s))
 	wrong_way = wrong_way + dt if facing < -0.4 and v > 5.0 else 0.0
 
@@ -490,11 +518,20 @@ func _on_escape(level: int, seconds: float) -> void:
 
 ## Navigation for a police unit starting at a point.
 func make_nav(at: Vector3) -> Nav:
+	if world:
+		return RoadNav.new(world.plan)
 	return Nav.TrackNav.new(track, track.project(at).x)
 
 
 ## Where the next unit enters: [transform, velocity], behind the player and clear of other cars.
 func police_entry(n: int) -> Array:
+	if world:
+		var way := player.linear_velocity.normalized() if player.speed > 5.0 else -player.global_basis.z
+		var p := player.global_position
+		var f := world.plan.snap(p - way * (100.0 + 22.0 * n), way)
+		if f.origin.distance_to(p) < 45.0:
+			f = world.plan.snap(p - way * 204.0, way)
+		return [f, -f.basis.z * (minf(absf(player.speed) + 4.0, 34.0) if -f.basis.z.dot(way) > 0.9 else 8.0)]
 	var s := fposmod(me.s - 75.0 - 18.0 * n, track.length)
 	for e in racers + cops:
 		if absf(fposmod(e.s - s + 20.0, track.length) - 20.0) < 10.0:
@@ -504,6 +541,19 @@ func police_entry(n: int) -> Array:
 
 ## Places across the road ahead for a roadblock of `n` slots; the last one stays open.
 func block_spots(ahead: float, n: int) -> Array:
+	var lanes := [-5.2, 0.0, 5.2] if n >= 3 else [-4.2, 4.2]
+	lanes.shuffle()
+	if world:
+		# halfway along the street the player is on, if that street goes on that far
+		var c := WorldPlan.CELL
+		var v := player.linear_velocity
+		var ax := Vector3(signf(v.x), 0, 0) if absf(v.x) > absf(v.z) else Vector3(0, 0, signf(v.z))
+		var p := player.global_position + ax * ahead
+		var mid := Vector3((floorf(p.x / c) + 0.5) * c, 0.12, roundf(p.z / c) * c) if ax.x != 0.0 else Vector3(roundf(p.x / c) * c, 0.12, (floorf(p.z / c) + 0.5) * c)
+		if not world.plan.road(floori(mid.x / c), floori(mid.z / c), 0 if ax.x != 0.0 else 1) or mid.distance_to(player.global_position) < 120.0:
+			return []
+		var f := Transform3D(Basis.looking_at(ax), mid)
+		return lanes.map(func(x: float) -> Dictionary: return {"at": f * Transform3D(Basis(), Vector3(x, 0, 0)), "offset": x})
 	var s := fposmod(me.s + ahead, track.length)
 	# on a straight, or there is no fair way through
 	var tries := 0
@@ -512,8 +562,6 @@ func block_spots(ahead: float, n: int) -> Array:
 		tries += 1
 		if tries > 12:
 			return []
-	var lanes := [-5.2, 0.0, 5.2] if n >= 3 else [-4.2, 4.2]
-	lanes.shuffle()
 	return lanes.map(func(x: float) -> Dictionary: return {"at": track.frame(s, x, 0.12), "offset": x})
 
 
@@ -542,6 +590,9 @@ func _find_features() -> void:
 
 
 func _features(dt: float) -> void:
+	if world:
+		_world_watch(dt)
+		return
 	var s: float = me.s
 	for z in zones:
 		var inside: bool = s > z.s and s < z.end
@@ -567,6 +618,109 @@ func _features(dt: float) -> void:
 		t.was = off
 
 
+## Open world: drift zones are arterial crossings, speed traps stand halfway along arterial streets.
+func _world_features() -> void:
+	var plan := world.plan
+	var rng := RandomNumberGenerator.new()
+	rng.seed = plan.rseed
+	while zones.size() < 16:
+		var c := Vector2i(rng.randi_range(-7, 5) * 3, rng.randi_range(-7, 7) * 3)
+		if plan.land(c.x, c.y) and zones.all(func(z: Dictionary) -> bool: return z.cell != c):
+			zones.append({"cell": c, "at": Vector3(c.x, 0, c.y) * WorldPlan.CELL, "points": 0.0, "last": -999.0})
+	while traps.size() < 20:
+		var axis := rng.randi() % 2
+		var i := rng.randi_range(-22, 16)
+		var j := rng.randi_range(-22, 22)
+		if axis == 0:
+			j = roundi(j / 3.0) * 3
+		else:
+			i = roundi(i / 3.0) * 3
+		var at := Vector3(i + (0.5 if axis == 0 else 0.0), 0, j + (0.5 if axis == 1 else 0.0)) * WorldPlan.CELL
+		if plan.road(i, j, axis) and traps.all(func(t: Dictionary) -> bool: return t.at.distance_to(at) > 600.0):
+			traps.append({"at": at, "ax": Vector3.RIGHT if axis == 0 else Vector3.BACK, "target": 160 + 10 * rng.randi_range(0, 6), "was": 0.0, "last": -999.0})
+	for t in traps:
+		_posts(t.at, t.ax.cross(Vector3.UP), Color("#7dff6a"))
+	for z in zones:
+		for k: Vector3 in [Vector3(1, 0, 1), Vector3(1, 0, -1)]:
+			_posts(z.at, k.normalized() * 1.9, Color("#b26bff"))
+
+
+## A pair of lit posts either side of the road.
+func _posts(at: Vector3, across: Vector3, col: Color) -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 3.0
+	var b := BoxMesh.new()
+	b.size = Vector3(0.16, 3.4, 0.16)
+	b.material = m
+	for s: float in [-1.0, 1.0]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = b
+		mi.position = at + across * s * 8.7 + Vector3.UP * 1.8
+		mi.visibility_range_end = 900.0
+		add_child(mi)
+
+
+func _world_watch(dt: float) -> void:
+	var p := player.global_position
+	for z in zones:
+		var inside: bool = p.distance_to(z.at) < 48.0
+		if inside and player.drifting and absf(player.speed) > 9.0:
+			z.points += absf(player.drift_angle) * absf(player.speed) * dt * 0.62
+		elif not inside and z.points > 0.0:
+			var pay := Progression.drift_pay(int(z.points))
+			if pay > 0 and clock - z.last > 60.0:
+				z.last = clock
+				_pay(pay, "DRIFT ZONE")
+			z.points = 0.0
+	for t in traps:
+		var d: Vector3 = p - t.at
+		var off: float = d.dot(t.ax)
+		if d.length() < 25.0 and off * t.was < 0.0 and clock - t.last > 20.0:
+			t.last = clock
+			var kmh := int(player.speed * 3.6)
+			var pay := Progression.trap_pay(kmh, t.target)
+			_heat_up(0.25 if kmh > t.target else 0.0)
+			if pay > 0:
+				_pay(pay, "SPEED TRAP %d KM/H" % kmh)
+			else:
+				message.emit("%d KM/H   NEED %d" % [kmh, t.target], 1.4)
+		t.was = off if d.length() < 25.0 else 0.0
+
+
+## A lap through downtown and along the arterials towards the coast, for tests and demos.
+func _tour() -> Array:
+	var c := WorldPlan.CELL
+	return [[-3, 9], [-3, -6], [9, -6], [9, 9]].map(func(n: Array) -> Array: return [n[0] * c, n[1] * c, 16.0, 0.0])
+
+
+## A lap round one city block near the player, for a civilian car.
+func _loop() -> Track:
+	var plan := world.plan
+	var c := plan.cell_of(player.global_position)
+	var at := c
+	for _try in 40:
+		var b := c + Vector2i(_rng.randi_range(-3, 2), _rng.randi_range(-3, 2))
+		if plan.road(b.x, b.y, 0) and plan.road(b.x, b.y + 1, 0) and plan.road(b.x, b.y, 1) and plan.road(b.x + 1, b.y, 1):
+			at = b
+			break
+	var pts := [at, at + Vector2i(1, 0), at + Vector2i(1, 1), at + Vector2i(0, 1)]
+	if _rng.randf() < 0.5:
+		pts.reverse()
+	return Track.from_points(pts.map(func(n: Vector2i) -> Array: return [n.x * WorldPlan.CELL, n.y * WorldPlan.CELL, 12.0, 0.0]), false)
+
+
+func _hidden_spot(loop: Track) -> float:
+	var s := 0.0
+	for _try in 12:
+		s = _rng.randf() * loop.length
+		if loop.at(s).distance_to(player.global_position) > 140.0:
+			break
+	return s
+
+
 func _pay(credits: int, what: String) -> void:
 	earned += credits
 	if not autopilot:
@@ -577,6 +731,11 @@ func _pay(credits: int, what: String) -> void:
 # --- housekeeping -----------------------------------------------------------
 
 func respawn(e: Dictionary) -> void:
+	if world:
+		var f := world.plan.snap(e.car.global_position, -e.car.global_basis.z, -4.0 if city.drive_left else 4.0)
+		e.car.place(f, -f.basis.z * 6.0)
+		e.stuck = 0.0
+		return
 	e.car.place(track.frame(e.s, clampf(e.lat, -5.0, 5.0), 0.25), track.dir(e.s) * 8.0)
 	e.stuck = 0.0
 
@@ -584,7 +743,8 @@ func respawn(e: Dictionary) -> void:
 func _recover(dt: float) -> void:
 	for e in racers + cops:
 		var c: Vehicle = e.car
-		var lost: bool = c.global_position.y < track.at(e.s).y - 3.0 or absf(e.lat) > Track.CURB + 1.5
+		var p := c.global_position
+		var lost: bool = p.y < -2.2 or maxf(absf(p.x), absf(p.z)) > WorldPlan.EDGE if world else p.y < track.at(e.s).y - 3.0 or absf(e.lat) > Track.CURB + 1.5
 		var stopped: bool = absf(c.speed) < 1.2 and (not is_same(e, me) or autopilot)
 		e.stuck = e.get("stuck", 0.0) + dt if stopped or c.upside_down() else 0.0
 		if lost or e.stuck > (2.2 if c.upside_down() else 5.0):
@@ -593,6 +753,12 @@ func _recover(dt: float) -> void:
 
 func _recycle_traffic() -> void:
 	for t in traffic:
+		if world and t.global_position.distance_to(player.global_position) > (90.0 if t.stale() else 640.0):
+			var loop := _loop()
+			t.recycle(_hidden_spot(loop), loop)
+			continue
+		if world and t.stale():
+			continue
 		if t.stale() and t.global_position.distance_to(player.global_position) > 90.0:
 			t.recycle(fposmod(me.s + 420.0 + _rng.randf() * 500.0, track.length))
 		elif not t.struck:

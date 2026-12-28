@@ -17,9 +17,12 @@ var step := STEP
 var count := 0
 
 
-static func from_points(points: Array) -> Track:
+## Traffic loops do not need a racing line: `solve` false skips it.
+static func from_points(points: Array, solve := true) -> Track:
 	var t := Track.new()
 	t._build(points)
+	if solve:
+		t._solve_line()
 	return t
 
 
@@ -70,7 +73,7 @@ func _build(points: Array) -> void:
 		var d := (pos[(i + 1) % count] - pos[(i - 1 + count) % count]).normalized()
 		tan.append(d)
 		right.append(d.cross(Vector3.UP).normalized())
-	_solve_line()
+	line.resize(count)
 
 
 func _p(a: Array) -> Vector2:

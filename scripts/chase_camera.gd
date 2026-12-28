@@ -7,6 +7,7 @@ var car: Vehicle
 var view := View.CHASE
 var orbit := 0.0  ## used by the start and finish shots
 var shot := false
+var reach := 3200.0  ## far plane; the open world sets 20 km
 var _shake := 0.0
 var _heading := Vector3.FORWARD
 var _t := 0.0
@@ -18,7 +19,7 @@ func follow(c: Vehicle) -> void:
 	_heading = -c.global_basis.z
 	_height = c.global_position.y
 	near = 0.12
-	far = 3200.0
+	far = reach
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	c.hit.connect(func(i: float, _o: Node) -> void: _shake = minf(_shake + i * 0.012, 0.9))
 

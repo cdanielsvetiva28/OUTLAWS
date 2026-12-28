@@ -68,7 +68,9 @@ func strike(by: Vehicle) -> void:
 
 
 ## Puts a wrecked van back into the flow, out of sight.
-func recycle(at: float) -> void:
+func recycle(at: float, on: Track = null) -> void:
+	if on:
+		track = on
 	struck = false
 	scored = false
 	freeze = true

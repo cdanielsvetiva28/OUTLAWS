@@ -245,7 +245,7 @@ func _blocks(dt: float, h: int) -> void:
 		var f: Transform3D = spots[k].at
 		if not rolling:
 			f = f * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3.ZERO)
-		add("police_suv", f, -f.basis.z * 17.0 if rolling else Vector3.ZERO, {"moving": rolling, "offset": spots[k].offset})
+		add("police_suv", f, -f.basis.z * 17.0 if rolling else Vector3.ZERO, {"moving": rolling, "offset": spots[k].offset, "dir": -f.basis.z})
 	if h >= 4 and not rolling:
 		var s := SpikeStrip.new(5.0)
 		race.add_child(s)

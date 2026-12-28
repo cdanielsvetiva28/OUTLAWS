@@ -34,11 +34,22 @@ func _ready() -> void:
 		add_child(m)
 		if o.tab != "0":
 			m._build(int(o.tab))
+		if o.has("worn"):
+			var pm := m._car.paint_mat
+			pm.set_shader_parameter("dirt", 0.8)
+			pm.set_shader_parameter("rain", float(o.get("rain", "0")))
+			m._car.add_damage(Vector3(0.75, 0.55, -2.0), 0.9)
+			m._car.add_damage(Vector3(0.95, 0.60, 0.1), 0.6)
+			m._car.add_damage(Vector3(-0.9, 0.6, -0.4), 0.7)
+		if o.has("close"):
+			m._cam.fov = 15.0
+			m._ui.visible = false
+			m._pivot.position.x = -1.35
 		await _wait(int(o.frames))
 	else:
 		var r := Race.new()
 		r.autopilot = true
-		r.setup(a[0])
+		r.setup(a[0], int(o.get("kind", "0")) as Race.Kind)
 		r._rng.seed = 5
 		add_child(r)
 		r.kudos = 5400
@@ -53,6 +64,8 @@ func _ready() -> void:
 		var spd := float(o.speed)
 		for i in r.racers.size():
 			var e: Dictionary = r.racers[i]
+			if r.world:
+				r.world.preload_around(r.track.at(s), 3)
 			var q := s + (r.racers.size() - 1 - i) * 13.0 - (0.0 if not is_same(e, r.me) else 0.0)
 			e.car.locked = false
 			e.car.place(r.track.frame(q, r.track.line_at(q) + (2.4 if i % 2 else -2.0), 0.1), r.track.dir(q) * spd)
@@ -68,7 +81,7 @@ func _ready() -> void:
 			var f := r.track.frame(s)
 			r.camera.set_process(false)
 			r.camera.look_at_from_position(f * Vector3(v[0], v[1], v[2]), f * Vector3(v[3], v[4], v[5]))
-			r.camera.far = 6000.0
+			r.camera.far = 21000.0 if r.world else 6000.0
 		# only probes that can matter to this still: each one costs six renders
 		var kept := 0
 		for p in r.builder.probes:

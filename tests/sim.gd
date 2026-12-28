@@ -26,6 +26,8 @@ func _ready() -> void:
 		await _physics()
 	elif what == "police":
 		await _police(int(a[1]))
+	elif what == "world":
+		await _world(a[1], int(a[2]) if a.size() > 2 else 0)
 	elif what == "bank":
 		_bank()
 	elif what == "flow":
@@ -289,6 +291,60 @@ func _police(h: int) -> void:
 		t += 1.0 / 120.0
 		searching = searching or r.dispatch.units.any(func(u: PoliceUnit) -> bool: return u.state == PoliceUnit.State.LOST_CONTACT)
 	check(not won.is_empty() and searching and r.rep_won > 0, "heat %d: hidden for %.0f s (needs %.0f) loses them, +%d rep" % [h, t, need, r.rep_won])
+	completed = true
+
+
+## Free roam: the street graph is whole, cells stream in ahead of a fast car, and police can hunt through the grid.
+func _world(id: String, h: int) -> void:
+	seed(4)
+	Progression._state.garage["veld"] = {"installedUpgrades": Progression.fit({"nitro": 3})}
+	Game.save.car = "veld"
+	var r := Race.new()
+	r.autopilot = true
+	r.setup(id, Race.Kind.ROAM)
+	var t0 := Time.get_ticks_msec()
+	add_child(r)
+	print("  built in %d ms, %d far instances" % [Time.get_ticks_msec() - t0, r.world.building_count])
+	var plan := r.world.plan
+	var ids := plan.nav.get_point_ids()
+	var home := plan.node_id(-3, 3)
+	var cut := 0
+	for k in ids:
+		cut += int(plan.nav.get_id_path(home, k).is_empty())
+	check(cut == 0 and ids.size() > 1500, "%s: all %d crossings can be reached" % [id, ids.size()])
+	check(str(plan.detail(2, 1)) == str(WorldPlan.new(id, r.city).detail(2, 1)), "%s: planning a cell twice gives the same cell" % id)
+	r.countdown = 0.0
+	var top := 0.0
+	var travelled := 0.0
+	var gaps := 0
+	var seen := {}
+	var states := {}
+	var closest := INF
+	var from := r.player.global_position
+	for i in 60 * 120:
+		r.heat = h + 0.3 if h > 0 else 0.0
+		r.bust = 0.0
+		await get_tree().physics_frame
+		if i % 12 == 0:
+			var p := r.player.global_position
+			travelled += p.distance_to(from)
+			from = p
+			top = maxf(top, r.player.speed)
+			var c := plan.cell_of(p)
+			seen[c] = true
+			for x in range(-1, 2):
+				for z in range(-1, 2):
+					gaps += int(plan.land(c.x + x, c.y + z) and not r.world.cells.has(c + Vector2i(x, z)))
+			if r.dispatch:
+				for u in r.dispatch.units:
+					states[PoliceUnit.State.keys()[u.state]] = 1
+					closest = minf(closest, u.car.global_position.distance_to(p))
+	print("  %.1f km, top %d km/h, %d cells crossed, %d loaded, slowest cell %.1f ms, police %s closest %.1f m" % [travelled / 1000.0, int(top * 3.6), seen.size(), r.world.cells.size(), r.world.worst_attach, states.keys(), closest])
+	check(travelled > (900.0 if h > 0 else 1500.0), "%s: the car gets around (%.1f km)" % [id, travelled / 1000.0])
+	check(gaps == 0, "%s: every neighbouring cell was there in time" % id)
+	check(r.world.cells.size() <= 81, "%s: old cells are dropped (%d loaded)" % [id, r.world.cells.size()])
+	if h > 0:
+		check(closest < 15.0, "%s: police find the player through the streets (%.1f m)" % [id, closest])
 	completed = true
 
 

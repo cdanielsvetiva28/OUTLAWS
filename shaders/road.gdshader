@@ -5,7 +5,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 //
 // Mesh contract
 //   UV.x  signed metres from the centreline      UV.y  metres along the track
-//   UV2.x road half width in metres              NORMAL up (TANGENT is rebuilt below)
+//   UV2.x road half width in metres              UV2.y 1 = no markings (crossings)
+//   NORMAL up (TANGENT is rebuilt below)
 //
 // Asphalt and puddles are mapped from world XZ, so there is no seam where the track loops and
 // no stretching in corners. Markings, ruts and repairs use the road UVs. 8 texture samples.
@@ -173,7 +174,7 @@ void fragment() {
 	float wear = 1.0 - 0.80 * smoothstep(0.52, 0.76, worn + 0.10 * rut);
 	wear *= mix(0.55, 1.0, smoothstep(0.45, 0.85, ao));
 	wear *= 1.0 - repair * 0.75;
-	float paint = clamp(edge + divider + centre, 0.0, 1.0) * wear;
+	float paint = clamp(edge + divider + centre, 0.0, 1.0) * wear * (1.0 - UV2.y);
 	vec3 paint_col = mix(line_color.rgb, centre_color.rgb, step(abs(x), 0.6) * step(0.001, centre));
 	paint_col *= mix(0.62, 0.92, n_mid.g);
 	albedo = mix(albedo, paint_col, paint * 0.93);

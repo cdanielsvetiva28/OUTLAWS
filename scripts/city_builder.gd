@@ -61,7 +61,7 @@ func _pbr(nm: String, uv: float, tint := Color.WHITE, wet := 0.0) -> StandardMat
 
 # --- road -------------------------------------------------------------------
 
-func _road() -> void:
+func _make_road_material() -> void:
 	road_material = ShaderMaterial.new()
 	road_material.shader = ROAD
 	road_material.set_shader_parameter("albedo_tex", _tex("asphalt_albedo"))
@@ -74,6 +74,10 @@ func _road() -> void:
 	road_material.set_shader_parameter("lanes", 4)
 	if city.drive_left:
 		road_material.set_shader_parameter("centre_color", Color(0.86, 0.86, 0.82))
+
+
+func _road() -> void:
+	_make_road_material()
 	var paving := _pbr("paving", 0.42, Color.WHITE, city.wetness)
 	var kerb := _pbr("concrete", 0.5, Color(0.9, 0.9, 0.9), city.wetness)
 
@@ -345,15 +349,7 @@ func _buildings() -> void:
 			var h := _height(p) * (1.25 if far < 0.0 else 1.0)
 			add.call(Transform3D(Basis(), p), w, h, d, false)
 
-	var mat := ShaderMaterial.new()
-	mat.shader = FACADE
-	mat.set_shader_parameter("wall_albedo", _tex("concrete_albedo"))
-	mat.set_shader_parameter("wall_normal", _tex("concrete_normal"))
-	mat.set_shader_parameter("wall_orm", _tex("concrete_orm"))
-	mat.set_shader_parameter("rooms", _tex("rooms_emission"))
-	mat.set_shader_parameter("night", night)
-	mat.set_shader_parameter("wetness", city.wetness)
-	mat.set_shader_parameter("sign_strength", city.signs)
+	var mat := _facade_material()
 	for key: Vector3i in bins:
 		var list: Array = bins[key]
 		var mm := MultiMesh.new()
@@ -370,6 +366,19 @@ func _buildings() -> void:
 			mm.set_instance_custom_data(i, Color(size.x, size.y, size.z, float(i % 61) + key.x * 3.0 + 40.0))
 		_add_multimesh(mm, mat)
 	_signs(signs)
+
+
+func _facade_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = FACADE
+	mat.set_shader_parameter("wall_albedo", _tex("concrete_albedo"))
+	mat.set_shader_parameter("wall_normal", _tex("concrete_normal"))
+	mat.set_shader_parameter("wall_orm", _tex("concrete_orm"))
+	mat.set_shader_parameter("rooms", _tex("rooms_emission"))
+	mat.set_shader_parameter("night", night)
+	mat.set_shader_parameter("wetness", city.wetness)
+	mat.set_shader_parameter("sign_strength", city.signs)
+	return mat
 
 
 func _add_multimesh(mm: MultiMesh, mat: Material, shadows := true) -> MultiMeshInstance3D:
