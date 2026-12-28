@@ -78,9 +78,13 @@ func apply_audio() -> void:
 func apply_video() -> void:
 	var vp := get_viewport()
 	var q: int = save.quality
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if q < 2 else Viewport.SCALING_3D_MODE_BILINEAR
-	vp.scaling_3d_scale = [0.6, 0.77, 1.0, 1.0][q]
+	# FSR2 brings its own temporal anti-aliasing. Above 1440p every preset upscales: native 4K is four times 1080p.
+	var tall := vp.get_visible_rect().size.y >= 1600.0 or DisplayServer.window_get_size().y >= 1600
+	var scale: float = [0.5, 0.5, 0.59, 0.67][q] if tall else [0.6, 0.77, 1.0, 1.0][q]
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = scale
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q] if scale == 1.0 else Viewport.MSAA_DISABLED
+	vp.mesh_lod_threshold = [3.0, 2.0, 1.0, 1.0][q]
 
 
 func loop_sound(nm: String) -> AudioStream:

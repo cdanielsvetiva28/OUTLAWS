@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OUTLAWS vehicle record",
+  "type": "object",
+  "required": ["id", "name", "tier", "requiredRepLevel", "price", "owned", "installedUpgrades"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "name": {"type": "string"},
+    "tier": {"type": "integer", "minimum": 1, "maximum": 4},
+    "requiredRepLevel": {"type": "integer", "minimum": 1, "maximum": 25},
+    "price": {"type": "integer", "minimum": 0},
+    "owned": {"type": "boolean"},
+    "installedUpgrades": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine", "turbo", "tyres", "suspension", "weight", "nitro", "ecu", "runflats", "plates"],
+      "properties": {
+        "engine": {"type": "integer", "minimum": 0, "maximum": 3},
+        "turbo": {"type": "integer", "minimum": 0, "maximum": 3},
+        "tyres": {"type": "integer", "minimum": 0, "maximum": 3},
+        "suspension": {"type": "integer", "minimum": 0, "maximum": 3},
+        "weight": {"type": "integer", "minimum": 0, "maximum": 3},
+        "nitro": {"type": "integer", "minimum": 0, "maximum": 3},
+        "ecu": {"type": "integer", "minimum": 0, "maximum": 1},
+        "runflats": {"type": "integer", "minimum": 0, "maximum": 1},
+        "plates": {"type": "integer", "minimum": 0, "maximum": 1}
+      }
+    }
+  }
+}

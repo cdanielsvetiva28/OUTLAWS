@@ -7,7 +7,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from match_sky import LUM, ROOT, blur, load  # noqa
+from match_sky import LUM, ROOT, blur, load, broken  # noqa
 
 
 def write_hdr(path, a):
@@ -35,5 +35,6 @@ for city, r in ref.items():
     tab = np.array(t['table']).reshape(-1, 3) @ LUM
     k = np.median(tab)/max(np.median(a[:h//2] @ LUM), 1e-5)
     a = np.minimum(a*k, 40.0)
+    a[broken(a) & (a[..., 2] > 20)] = 40.0                # overflowed sun pixels: white, not blue
     write_hdr(os.path.join(ROOT, 'hdri', city+'.hdr'), a)
     print(f'{city:13s} gain {k:.2f}')

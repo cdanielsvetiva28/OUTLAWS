@@ -44,6 +44,11 @@ def blur(t, su, sv):
     return p[6:-6, 6:-6]
 
 
+def broken(a):
+    """Pixels whose blue is more than four times the stronger of red and green."""
+    return a[..., 2] > 4*np.maximum(a[..., 0], a[..., 1])+1e-6
+
+
 def match(city, path, sun_elev=None, overcast=False, night=False):
     a = load(path)
     h, w, _ = a.shape
@@ -100,6 +105,8 @@ def match(city, path, sun_elev=None, overcast=False, night=False):
     norm = float((fl*cw).sum()/cw.sum())
     t /= norm
     halo = a[max(0, iy-6):iy+7, max(0, ix-6):ix+7].reshape(-1, 3)
+    # overflowed sun pixels are stored with red and green at zero; no sun is that blue
+    halo = halo[~broken(halo)]
     halo = halo[np.argsort(-(halo @ LUM))][:40].mean(0)
     sc = halo/halo.max()
     clear = lum[sel & (lum < fl*1.35)].size

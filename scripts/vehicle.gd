@@ -146,6 +146,9 @@ func _physics_process(dt: float) -> void:
 	var b := global_transform.basis
 	var fwd := -b.z
 	var com := to_global(center_of_mass)
+	# backstop: a car squeezed between two others can be fired out at hundreds of metres per second
+	linear_velocity = linear_velocity.limit_length(top_speed() * 1.25)
+	angular_velocity = angular_velocity.limit_length(9.0)
 	speed = linear_velocity.dot(fwd)
 	var v := absf(speed)
 	var g := grip_g()

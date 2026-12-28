@@ -20,8 +20,8 @@ vec2 slope(vec2 uv, float e) {
 void fragment() {
 	float dist = length(VERTEX);
 	float close = 1.0 - smoothstep(60.0, 700.0, dist);
-	vec2 s = slope(wp.xz / 23.0 + TIME * vec2(0.021, 0.013), 0.012) * close;
-	s += slope(wp.zx / 71.0 - TIME * vec2(0.008, 0.011), 0.012) * mix(0.35, 1.0, close);
+	vec2 s = slope(wp.xz / 23.0 + TIME * vec2(0.021, 0.013), 0.012) * close * 0.5;
+	s += slope(wp.zx / 71.0 - TIME * vec2(0.008, 0.011), 0.012) * mix(0.25, 0.45, close);
 	vec3 n = normalize(vec3(-s.x, 0.55, -s.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	ALBEDO = mix(deep, shallow, clamp(0.25 + s.x * 1.5, 0.0, 1.0) * close);

@@ -105,6 +105,10 @@ func _physics_process(dt: float) -> void:
 	var goal := dispatch.last_seen if state == State.LOST_CONTACT else target.global_position
 	if post.get("moving", false):
 		goal = car.global_position + post.dir * 420.0  # keep rolling along the same street
+	# ahead of a fast suspect on open streets: keep rolling the same way and let them come
+	var waiting := state == State.INTERCEPT and nav is RoadNav and target.speed > 20.0 and target.to_local(car.global_position).z < -12.0 and car.global_position.distance_to(target.global_position) < 360.0
+	if waiting:
+		goal = car.global_position + target.linear_velocity.normalized() * 300.0
 	nav.update(car.global_position, goal, dt)
 	var v := maxf(car.speed, 0.0)
 	var offset := _keep_apart(v)
@@ -122,7 +126,9 @@ func _physics_process(dt: float) -> void:
 			# race to the last known position, then search the road beyond it
 			want = minf(safe, 60.0 if nav.gap() > 30.0 else 24.0)
 		State.INTERCEPT:
-			if d < 40.0 and to.dot(-car.global_basis.z) > -4.0:
+			if waiting and d > 40.0:
+				want = minf(safe, maxf(target.speed * 0.6, 12.0))
+			elif d < 40.0 and to.dot(-car.global_basis.z) > -4.0:
 				var lead := clampf(d / 35.0, 0.1, 0.7)
 				aim = target.global_position + target.linear_velocity * lead
 				if dispatch.level() >= 2 and at.z < 2.0:

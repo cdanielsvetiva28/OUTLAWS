@@ -60,12 +60,18 @@ func _ready() -> void:
 			c.add_child(h)
 			h.bind(r)
 		r.countdown = 0.0
+		if o.has("heat"):
+			r.heat = float(o.heat)
 		var s: float = float(o.at) * r.track.length
 		var spd := float(o.speed)
 		for i in r.racers.size():
 			var e: Dictionary = r.racers[i]
 			if r.world:
 				r.world.preload_around(r.track.at(s), 3)
+				if o.has("coast"):
+					var row := int(o.coast)
+					r.world.focus = null
+					r.world.preload_around(Vector3(r.world.plan.coast(row), 0, row) * WorldPlan.CELL, 2)
 			var q := s + (r.racers.size() - 1 - i) * 13.0 - (0.0 if not is_same(e, r.me) else 0.0)
 			e.car.locked = false
 			e.car.place(r.track.frame(q, r.track.line_at(q) + (2.4 if i % 2 else -2.0), 0.1), r.track.dir(q) * spd)
@@ -81,7 +87,12 @@ func _ready() -> void:
 			var f := r.track.frame(s)
 			r.camera.set_process(false)
 			r.camera.look_at_from_position(f * Vector3(v[0], v[1], v[2]), f * Vector3(v[3], v[4], v[5]))
+			if o.has("coast"):
+				var c := Vector3(r.world.plan.coast(int(o.coast)), 0, int(o.coast)) * WorldPlan.CELL
+				r.camera.look_at_from_position(c + Vector3(v[0], v[1], v[2]), c + Vector3(v[3], v[4], v[5]))
 			r.camera.far = 21000.0 if r.world else 6000.0
+		if o.has("cop"):
+			r.dispatch.add(o.cop, r.track.frame(s - 7.5, r.track.line_at(s) + 2.2, 0.1), r.track.dir(s) * spd)
 		# only probes that can matter to this still: each one costs six renders
 		var kept := 0
 		for p in r.builder.probes:

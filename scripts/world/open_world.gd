@@ -10,6 +10,7 @@ const LOAD := 3  ## near ring radius, cells
 const KEEP := 4  ## a cell is dropped only beyond this, so driving along a border does not thrash
 const REGION := 7
 const FAR := 20000.0
+const LOT := 176.0  ## widest landmark that fits between two streets
 
 var plan: WorldPlan
 var focus: Vehicle
@@ -407,7 +408,7 @@ func _shore(x: float, z: float) -> float:
 		for j in range(at.y - 1, at.y + 2):
 			if plan.land(i, clampi(j, -WorldPlan.N, WorldPlan.N)):
 				d = minf(d, Vector2(maxf(absf(x - i * c) - c * 0.5, 0.0), maxf(absf(z - j * c) - c * 0.5, 0.0)).length())
-	return -5.0 * smoothstep(0.0, 130.0, minf(d, 130.0)) + 0.1
+	return -5.0 * smoothstep(0.0, 130.0, minf(d, 130.0)) + 0.14
 
 
 func _beach() -> void:
@@ -520,8 +521,16 @@ func _place_landmarks() -> void:
 	for b: Vector2i in plan.landmarks:
 		var node := (load("res://assets/landmarks/%s.glb" % plan.landmarks[b]) as PackedScene).instantiate() as Node3D
 		_light_up(node)
-		node.position = Vector3((b.x + 0.5) * WorldPlan.CELL, 0.0, (b.y + 0.5) * WorldPlan.CELL)
 		add_child(node)
+		# centre the footprint on the block and shrink the few that are wider than one, so nothing stands in a street
+		var box := AABB()
+		for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+			var part := mi.global_transform * mi.get_aabb()
+			box = part if box.size == Vector3.ZERO else box.merge(part)
+		var fit := minf(1.0, LOT / maxf(box.size.x, box.size.z))
+		var mid := box.get_center() * fit
+		node.scale = Vector3.ONE * fit
+		node.position = Vector3((b.x + 0.5) * WorldPlan.CELL - mid.x, 0.0, (b.y + 0.5) * WorldPlan.CELL - mid.z)
 		var faces := PackedVector3Array()
 		for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
 			for p in mi.mesh.get_faces():

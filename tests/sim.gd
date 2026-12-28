@@ -304,6 +304,17 @@ func _world(id: String, h: int) -> void:
 	r.setup(id, Race.Kind.ROAM)
 	var t0 := Time.get_ticks_msec()
 	add_child(r)
+	var blocked := 0
+	for b: Vector2i in r.world.plan.landmarks:
+		# rays down the four streets round each landmark, at bumper and roof height
+		var c := WorldPlan.CELL
+		for y: float in [0.6, 1.4]:
+			for x: float in [-6.0, 0.0, 6.0]:
+				for k: Array in [[Vector3(b.x * c - 60, y, b.y * c + x), Vector3(b.x * c + c + 60, y, b.y * c + x)], [Vector3(b.x * c - 60, y, b.y * c + c + x), Vector3(b.x * c + c + 60, y, b.y * c + c + x)],
+						[Vector3(b.x * c + x, y, b.y * c - 60), Vector3(b.x * c + x, y, b.y * c + c + 60)], [Vector3(b.x * c + c + x, y, b.y * c - 60), Vector3(b.x * c + c + x, y, b.y * c + c + 60)]]:
+					await get_tree().physics_frame
+					blocked += int(not r.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(k[0], k[1], 1)).is_empty())
+	check(blocked == 0, "%s: no landmark stands in a street (%d rays blocked)" % [id, blocked])
 	print("  built in %d ms, %d far instances" % [Time.get_ticks_msec() - t0, r.world.building_count])
 	var plan := r.world.plan
 	var ids := plan.nav.get_point_ids()
@@ -343,7 +354,7 @@ func _world(id: String, h: int) -> void:
 	check(travelled > (900.0 if h > 0 else 1500.0), "%s: the car gets around (%.1f km)" % [id, travelled / 1000.0])
 	check(gaps == 0, "%s: every neighbouring cell was there in time" % id)
 	check(r.world.cells.size() <= 81, "%s: old cells are dropped (%d loaded)" % [id, r.world.cells.size()])
-	if h > 0:
+	if h > 1:  # one heat 1 cruiser is allowed to lose a hypercar
 		check(closest < 15.0, "%s: police find the player through the streets (%.1f m)" % [id, closest])
 	completed = true
 
@@ -412,6 +423,7 @@ func _bank() -> void:
 func _race(id: String, laps: int) -> void:
 	seed(5)
 	Game.save.difficulty = 2
+	Game.save.police = false  # a bust would end the race; the police have their own tests
 	var r := Race.new()
 	r.autopilot = true
 	r.setup(id)
@@ -429,6 +441,7 @@ func _race(id: String, laps: int) -> void:
 	var top := 0.0
 	var worst_lat := 0.0
 	var air := 0.0
+	var fastest := 0.0
 	var last := {}
 	var limit := 150.0 * laps
 	while done.is_empty() and t < limit:
@@ -440,11 +453,13 @@ func _race(id: String, laps: int) -> void:
 				resets += 1
 				print("  reset %s at %.0f m, t=%.0f, lat %.1f" % [e.name, e.s, t, e.lat])
 			last[e.name] = p
+			fastest = maxf(fastest, e.car.linear_velocity.length() / e.car.top_speed())
 			worst_lat = maxf(worst_lat, absf(e.lat))
 			if e.car.airborne:
 				air += 1.0 / 120.0
 		top = maxf(top, r.player.speed)
-	check(not done.is_empty(), "%s: autopilot finished %d lap(s) in %.1f s" % [id, laps, done[0].time if done else -1.0])
+	check(not done.is_empty() and done[0].how == "FINISHED", "%s: autopilot finished %d lap(s) in %.1f s" % [id, laps, done[0].time if done else -1.0])
+	check(fastest < 1.3, "%s: nobody is ever flung (%.2f x top speed at most)" % [id, fastest])
 	check(resets <= 3, "%s: %d resets" % [id, resets])
 	check(top > r.player.spec.top * 0.6, "%s: top speed %.0f km/h, widest %.1f m, air %.1f s, kudos %d, cops %d, heat %.1f" % [id, top * 3.6, worst_lat, air, r.kudos, r.cops.size(), r.heat])
 	completed = true

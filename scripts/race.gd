@@ -528,6 +528,10 @@ func police_entry(n: int) -> Array:
 	if world:
 		var way := player.linear_velocity.normalized() if player.speed > 5.0 else -player.global_basis.z
 		var p := player.global_position
+		if player.speed > 32.0 and n % 2 == 1:
+			# too quick to run down: head them off from the street ahead
+			var g := world.plan.snap(p + way * 300.0, way, _rng.randf_range(-4.0, 4.0))
+			return [g, -g.basis.z * 14.0]
 		var f := world.plan.snap(p - way * (100.0 + 22.0 * n), way)
 		if f.origin.distance_to(p) < 45.0:
 			f = world.plan.snap(p - way * 204.0, way)
@@ -763,8 +767,12 @@ func _recycle_traffic() -> void:
 			t.recycle(fposmod(me.s + 420.0 + _rng.randf() * 500.0, track.length))
 		elif not t.struck:
 			for e in racers + cops:
-				if not is_same(e, me) and t.global_position.distance_squared_to(e.car.global_position) < 13.0:
+				# Free the van just before contact. While it rides its rail it is an immovable object, and cars bounce off.
+				var l := t.to_local(e.car.global_position)
+				if absf(l.x) < 1.95 and absf(l.z) < 5.0 and (e.car.linear_velocity - t.flow).dot(t.global_position - e.car.global_position) > 0.0:
 					t.strike(e.car)
+					if is_same(e, me):
+						_heat_up(0.55)
 					break
 
 
