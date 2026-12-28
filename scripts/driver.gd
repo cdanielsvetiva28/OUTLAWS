@@ -1,15 +1,11 @@
 class_name Driver
 extends Node
-## Drives a Vehicle: follows the racing line, brakes for corners, avoids cars. Also used for police pursuit.
-
-enum Mode { RACE, PURSUE }
+## Drives a racer: follows the racing line, brakes for corners, avoids cars. Police use PoliceUnit instead.
 
 var car: Vehicle
 var track: Track
-var mode := Mode.RACE
 var skill := 1.0
 var pace := 1.0  ## rubber band, set by the race
-var target: Vehicle
 var others: Array = []  ## every Node3D worth not hitting
 var progress := 0.0
 var lateral := 0.0
@@ -53,13 +49,6 @@ func _physics_process(dt: float) -> void:
 	_offset = move_toward(_offset, want_offset, dt * 6.0)
 	var look := 7.0 + v * 0.42
 	var aim := track.at(progress + look, clampf(track.line_at(progress + look) + _offset, -6.4, 6.4))
-	if mode == Mode.PURSUE and is_instance_valid(target):
-		var to := target.global_position - car.global_position
-		if to.length() < 45.0 and to.dot(-car.global_basis.z) > -6.0:
-			aim = target.global_position + target.linear_velocity * clampf(to.length() / 40.0, 0.0, 0.6)
-			limit = minf(maxf(limit, 10.0), maxf(target.speed + 9.0, 14.0))
-		elif to.length() < 45.0:
-			limit = maxf(target.speed - 6.0, 6.0)  # overshot: let them come back
 
 	var local := car.to_local(aim)
 	var dist := maxf(Vector2(local.x, local.z).length(), 1.0)
@@ -98,7 +87,7 @@ func _avoid(v: float, _dt: float) -> float:
 	var fwd := -car.global_basis.z
 	var reach := 9.0 + v * 0.8
 	for o in others:
-		if o == car or not is_instance_valid(o) or (mode == Mode.PURSUE and o == target):
+		if o == car or not is_instance_valid(o):
 			continue
 		var d: Vector3 = o.global_position - here
 		var ahead := d.dot(fwd)

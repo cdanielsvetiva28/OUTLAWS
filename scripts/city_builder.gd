@@ -15,6 +15,8 @@ var road_material: ShaderMaterial
 var road_meshes: Array[MeshInstance3D] = []
 var probes: Array[ReflectionProbe] = []
 var building_count := 0
+var _solids: Array[Transform3D] = []  # building boxes for ray tracing
+var _solid_nodes: Array[Node3D] = []
 var _rng := RandomNumberGenerator.new()
 var _taken: Array[Vector3] = []  # x, z, radius
 var _glow := {}
@@ -138,6 +140,8 @@ func _ribbon(from: int, n: int, prof: Array, mat: Material, is_road: bool) -> Me
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+	if is_road:
+		mi.layers = PlanarMirror.LAYER
 	add_child(mi)
 	return mi
 
@@ -219,6 +223,7 @@ func _landmarks() -> void:
 		var node := (load("res://assets/landmarks/%s.glb" % l.model) as PackedScene).instantiate() as Node3D
 		_light_up(node)
 		add_child(node)
+		_solid_nodes.append(node)
 		if l.get("span", false):
 			var f := track.frame(s)
 			node.transform = f
@@ -247,6 +252,18 @@ func _light_up(node: Node) -> void:
 
 
 func _tuned(m: Material) -> Material:
+	if m and m.resource_name in ["Leaf", "PalmLeaf"]:
+		if not _glow.has(m.resource_name):
+			# light through thin leaves: screen-space scattering plus shadow-map transmittance
+			var s := m.duplicate() as StandardMaterial3D
+			s.subsurf_scatter_enabled = true
+			s.subsurf_scatter_strength = 0.35
+			s.subsurf_scatter_transmittance_enabled = true
+			s.subsurf_scatter_transmittance_color = Color(0.45, 0.80, 0.12)
+			s.subsurf_scatter_transmittance_depth = 0.6
+			s.subsurf_scatter_transmittance_boost = 0.35
+			_glow[m.resource_name] = s
+		return _glow[m.resource_name]
 	if m == null or not m.resource_name.begins_with("Glow"):
 		return m
 	if not _glow.has(m.resource_name):
@@ -288,6 +305,11 @@ func _buildings() -> void:
 			bins[key] = []
 		bins[key].append([t, Vector3(w, h, d), col])
 		building_count += 1
+		if kind == 1:
+			_solids.append(t * Transform3D(Basis.from_scale(Vector3(w, h * 0.34, d)), Vector3(-w * 0.5, 0, -d * 0.5)))
+			_solids.append(t * Transform3D(Basis.from_scale(Vector3(w * 0.8, h * 0.6, d * 0.8)), Vector3(-w * 0.4, h * 0.34, -d * 0.4)))
+		else:
+			_solids.append(t * Transform3D(Basis.from_scale(Vector3(w, h, d)), Vector3(-w * 0.5, 0, -d * 0.5)))
 		if front:
 			_plan_signs(signs, t, w, h, d)
 
@@ -328,6 +350,7 @@ func _buildings() -> void:
 	mat.set_shader_parameter("wall_albedo", _tex("concrete_albedo"))
 	mat.set_shader_parameter("wall_normal", _tex("concrete_normal"))
 	mat.set_shader_parameter("wall_orm", _tex("concrete_orm"))
+	mat.set_shader_parameter("rooms", _tex("rooms_emission"))
 	mat.set_shader_parameter("night", night)
 	mat.set_shader_parameter("wetness", city.wetness)
 	mat.set_shader_parameter("sign_strength", city.signs)
@@ -610,12 +633,35 @@ func _probes() -> void:
 		p.max_distance = 220.0
 		p.update_mode = ReflectionProbe.UPDATE_ONCE
 		p.enable_shadows = false
-		p.cull_mask = 1
+		p.cull_mask = 1 | PlanarMirror.LAYER
 		p.blend_distance = 9.0
 		p.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
 		p.mesh_lod_threshold = 4.0
 		add_child(p)
 		probes.append(p)
+
+
+## Everything the ray tracer needs to know about: ground, road, barriers, buildings, landmarks.
+func ray_triangles() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var g := 3000.0
+	out.append_array([Vector3(-g, -0.25, -g), Vector3(g, -0.25, -g), Vector3(g, -0.25, g), Vector3(-g, -0.25, -g), Vector3(g, -0.25, g), Vector3(-g, -0.25, g)])
+	var c := Track.CURB
+	for i in track.count:
+		var j := (i + 1) % track.count
+		var a := track.pos[i] - track.right[i] * c
+		var b := track.pos[i] + track.right[i] * c
+		var d := track.pos[j] - track.right[j] * c
+		var e := track.pos[j] + track.right[j] * c
+		var up := Vector3.UP * 0.9
+		out.append_array([a, d, b, b, d, e, a, a + up, d, d, a + up, d + up, b, e, b + up, e, e + up, b + up])
+	for t in _solids:
+		out.append_array(RayLight.box_triangles(t))
+	for n in _solid_nodes:
+		for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+			for p in mi.mesh.get_faces():
+				out.append(mi.global_transform * p)
+	return out
 
 
 func show_probes(on: bool) -> void:

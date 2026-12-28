@@ -16,6 +16,7 @@ buses/default_bus_layout=""
 
 [autoload]
 
+Progression="*res://scripts/progression.gd"
 Game="*res://scripts/game.gd"
 
 [display]

@@ -10,6 +10,8 @@ var glow: OmniLight3D
 var car: Vehicle
 var _wheels: Array[Node3D] = []
 var _smoke: Array[GPUParticles3D] = []
+var _spray: Array[GPUParticles3D] = []
+var _sparks: GPUParticles3D
 var _flame: Array[MeshInstance3D] = []
 var _trails: Array[Node3D] = []
 var _engine: AudioStreamPlayer3D
@@ -91,7 +93,7 @@ func _dress(m: MeshInstance3D) -> void:
 
 
 ## Everything only a driven car needs. `night` 0..1, `hero` adds shadows and full audio.
-func equip(night: float, hero: bool, underglow: Color) -> void:
+func equip(night: float, hero: bool, underglow: Color, wet := 0.0) -> void:
 	for s in [-1.0, 1.0]:
 		if not hero and s < 0.0:
 			continue
@@ -104,6 +106,7 @@ func equip(night: float, hero: bool, underglow: Color) -> void:
 		h.light_color = Color(0.92, 0.95, 1.0)
 		h.light_energy = lerpf(0.0, 9.0 if hero else 7.0, night)
 		h.light_volumetric_fog_energy = 0.35
+		h.light_size = 0.08
 		h.shadow_enabled = hero
 		h.distance_fade_enabled = not hero
 		h.distance_fade_begin = 80.0
@@ -121,6 +124,9 @@ func equip(night: float, hero: bool, underglow: Color) -> void:
 		add_child(glow)
 	for i in [2, 3]:
 		_smoke.append(_make_smoke(i))
+		if wet > 0.2:
+			_spray.append(_make_spray(i, wet))
+	_sparks = _make_sparks()
 	for s in [-1.0, 1.0]:
 		_trails.append(_make_trail(Vector3(s * 0.72, 0.80, _spec.axles[1] + 0.86), Color(1, 0.05, 0.02), 0.07, 0.16))
 		var f := MeshInstance3D.new()
@@ -144,6 +150,8 @@ func equip(night: float, hero: bool, underglow: Color) -> void:
 	_engine = _sound(_spec.sound, -4.0 if hero else -9.0)
 	_skid = _sound("skid", -80.0)
 	_nitro = _sound("nitro", -80.0)
+	if hero:
+		car.engine.blew_off.connect(func(b: float) -> void: Game.play("blow_off", lerpf(-22.0, -9.0, b), randf_range(0.92, 1.1)))
 	if not _siren.is_empty():
 		_siren_audio = _sound("siren", -10.0)
 
@@ -200,6 +208,72 @@ func _make_smoke(i: int) -> GPUParticles3D:
 	return p
 
 
+## Water thrown up by the rear tyres.
+func _make_spray(i: int, wet: float) -> GPUParticles3D:
+	var p := _make_smoke(i)
+	p.amount = 64
+	p.lifetime = 0.75
+	var m := p.process_material as ParticleProcessMaterial
+	m.direction = Vector3(0, 0.75, 1)
+	m.spread = 16.0
+	m.initial_velocity_min = 3.0
+	m.initial_velocity_max = 8.0
+	m.gravity = Vector3(0, -5.0, 0)
+	m.scale_min = 0.35
+	m.scale_max = 0.9
+	((m.color_ramp as GradientTexture1D).gradient as Gradient).set_color(0, Color(0.72, 0.78, 0.86, 0.16 * wet))
+	return p
+
+
+func _make_sparks() -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = 70
+	p.lifetime = 0.55
+	p.local_coords = false
+	p.emitting = false
+	p.explosiveness = 0.1
+	var m := ParticleProcessMaterial.new()
+	m.direction = Vector3(0, 0.6, 1)
+	m.spread = 38.0
+	m.initial_velocity_min = 3.0
+	m.initial_velocity_max = 11.0
+	m.gravity = Vector3(0, -9.8, 0)
+	m.particle_flag_align_y = true
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(6.0, 3.6, 1.4))
+	ramp.set_color(1, Color(1.6, 0.25, 0.02, 0.0))
+	var rt := GradientTexture1D.new()
+	rt.use_hdr = true
+	rt.gradient = ramp
+	m.color_ramp = rt
+	p.process_material = m
+	var q := QuadMesh.new()
+	q.size = Vector2(0.014, 0.20)
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sm.vertex_color_use_as_albedo = true
+	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	q.material = sm
+	p.draw_pass_1 = q
+	add_child(p)
+	return p
+
+
+func _physics_process(_dt: float) -> void:
+	if car == null or _sparks == null:
+		return
+	var st := PhysicsServer3D.body_get_direct_state(car.get_rid())
+	var on := false
+	if st and absf(car.speed) > 7.0:
+		for i in st.get_contact_count():
+			if absf(st.get_contact_local_normal(i).y) < 0.5:
+				_sparks.global_position = st.get_contact_collider_position(i)
+				on = true
+				break
+	_sparks.emitting = on
+
+
 func _make_trail(at: Vector3, colour: Color, width: float, life: float) -> Node3D:
 	var t := Trail3D.new()  # new in Godot 4.8
 	t.position = at
@@ -233,6 +307,9 @@ func _process(dt: float) -> void:
 		tail_mat.emission_energy_multiplier = 7.0 if car.brake > 0.05 or car.handbrake or car.locked else 1.6
 	for k in _smoke.size():
 		_smoke[k].emitting = car.wheels[2 + k].slip > 0.35 and car.wheels[2 + k].contact
+	for k in _spray.size():
+		_spray[k].emitting = car.wheels[2 + k].contact and absf(car.speed) > 9.0
+		_spray[k].amount_ratio = clampf(absf(car.speed) / 45.0, 0.15, 1.0)
 	for f in _flame:
 		f.visible = car.nitro_active
 		if f.visible:

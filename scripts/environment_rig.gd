@@ -3,7 +3,7 @@ extends Node3D
 ## Sun, photo-matched sky, volumetric clouds, fog, GI and screen-space effects for one city.
 
 ## What the comparison in docs/RENDERING.md settled on is HYBRID.
-enum Reflect { SSR, PROBES, SDFGI, HYBRID }
+enum Reflect { SSR, PROBES, SDFGI, HYBRID, PLANAR }
 
 const SKY := preload("res://shaders/sky.gdshader")
 
@@ -42,6 +42,7 @@ func setup(id: String, city: Dictionary) -> void:
 	sky_mat.set_shader_parameter("sky_energy", city.sky_energy)
 	sky_mat.set_shader_parameter("night", clampf(night * 1.4 - 0.5, 0.0, 1.0))
 	sky_mat.set_shader_parameter("cloud_coverage", city.cloud_coverage)
+	sky_mat.set_shader_parameter("hdri", load("res://assets/sky/hdri/%s.hdr" % id))
 	if city.has("horizon_glow"):
 		sky_mat.set_shader_parameter("city_glow", Color(city.horizon_glow) * 0.12)
 
@@ -70,6 +71,7 @@ func setup(id: String, city: Dictionary) -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.12
+	env.adjustment_color_correction = grade_lut(Color(city.grade[0]), Color(city.grade[1]), city.grade[2])
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
@@ -129,6 +131,32 @@ func setup(id: String, city: Dictionary) -> void:
 	add_child(sun)
 
 
+## Split-tone colour grade baked to a 3D LUT: shadows lean to `lo`, highlights to `hi`, luminance is kept.
+static func grade_lut(lo: Color, hi: Color, amount: float) -> ImageTexture3D:
+	const N := 24
+	var w := Vector3(0.2126, 0.7152, 0.0722)
+	var a := Vector3(lo.r, lo.g, lo.b)
+	var b := Vector3(hi.r, hi.g, hi.b)
+	a = a / maxf(a.dot(w), 0.01)
+	b = b / maxf(b.dot(w), 0.01)
+	var slices: Array[Image] = []
+	for z in N:
+		var px := PackedByteArray()
+		for y in N:
+			for x in N:
+				var c := Vector3(x, y, z) / (N - 1.0)
+				var l := c.dot(w)
+				var tint := a.lerp(b, smoothstep(0.15, 0.75, l))
+				# strongest in the mid tones, nothing at black and white
+				c = c.lerp(c * tint, amount * smoothstep(0.0, 0.12, l) * (1.0 - smoothstep(0.8, 1.0, l) * 0.8))
+				for k in 3:
+					px.append(clampi(roundi(c[k] * 255.0), 0, 255))
+		slices.append(Image.create_from_data(N, N, false, Image.FORMAT_RGB8, px))
+	var t := ImageTexture3D.new()
+	t.create(Image.FORMAT_RGB8, N, N, N, false, slices)
+	return t
+
+
 static func cloud_noise() -> ImageTexture3D:
 	if _noise:
 		return _noise
@@ -145,8 +173,9 @@ static func cloud_noise() -> ImageTexture3D:
 
 ## quality 0 low .. 3 ultra
 func apply(quality: int, reflect: Reflect) -> void:
-	env.ssr_enabled = reflect == Reflect.SSR or reflect == Reflect.HYBRID
-	env.sdfgi_enabled = reflect == Reflect.SDFGI or (reflect == Reflect.HYBRID and quality >= 2)
+	sky_mat.set_shader_parameter("hdri_mode", Game.save.sky * 2)
+	env.ssr_enabled = reflect != Reflect.PROBES and reflect != Reflect.SDFGI
+	env.sdfgi_enabled = reflect == Reflect.SDFGI or (reflect >= Reflect.HYBRID and quality >= 2)
 	env.ssil_enabled = quality >= 3
 	env.volumetric_fog_enabled = quality >= 1
 	env.ssr_max_steps = [24, 40, 72, 112][quality]

@@ -16,6 +16,8 @@ var _map := PackedVector2Array()
 var _lo := Vector2.ZERO
 var _scale := 1.0
 var _blur: ColorRect
+var _radio := ""
+var _radio_t := 0.0
 
 
 func bind(r: Race) -> void:
@@ -29,6 +31,10 @@ func bind(r: Race) -> void:
 		_pops.push_front({"t": t, "p": p, "a": 1.6})
 		if _pops.size() > 4:
 			_pops.pop_back())
+	if r.dispatch:
+		r.dispatch.radio.connect(func(_id: StringName, t: String) -> void:
+			_radio = t
+			_radio_t = 3.6)
 	var lo := Vector2(INF, INF)
 	var hi := -lo
 	for i in range(0, r.track.count, 3):
@@ -51,6 +57,7 @@ func bind(r: Race) -> void:
 
 func _process(dt: float) -> void:
 	_msg_t = maxf(_msg_t - dt, 0.0)
+	_radio_t = maxf(_radio_t - dt, 0.0)
 	for p in _pops:
 		p.a -= dt
 	_pops = _pops.filter(func(p: Dictionary) -> bool: return p.a > 0.0)
@@ -58,7 +65,7 @@ func _process(dt: float) -> void:
 	var amount := clampf((absf(c.speed) - 42.0) / 60.0, 0.0, 0.6) + (0.5 if c.nitro_active else 0.0)
 	var m := _blur.material as ShaderMaterial
 	var now: float = m.get_shader_parameter("amount") if m.get_shader_parameter("amount") != null else 0.0
-	now = lerpf(now, amount if race.state == Race.State.RUN else 0.0, minf(dt * 5.0, 1.0))
+	now = lerpf(now, amount * (0.45 if Game.save.motion_blur else 1.0) if race.state == Race.State.RUN else 0.0, minf(dt * 5.0, 1.0))
 	m.set_shader_parameter("amount", now)
 	_blur.visible = now > 0.02
 	queue_redraw()
@@ -114,6 +121,12 @@ func _draw() -> void:
 				var x := size.x * 0.5 - 112 + i * 52
 				draw_rect(Rect2(x, 42, 44, 16), BACK)
 				draw_rect(Rect2(x, 42, 44 * clampf(race.heat - i, 0.0, 1.0), 16), HOT if fmod(race.clock, 0.6) < 0.3 or race.cops.is_empty() else COLD)
+		if race.dispatch and race.dispatch.evading() > 0.0:
+			_text(bold, Vector2(size.x * 0.5 - 130, 96), "EVADE", 32, COLD, R)
+			draw_rect(Rect2(size.x * 0.5 - 112, 76, 252, 16), BACK)
+			draw_rect(Rect2(size.x * 0.5 - 112, 76, 252 * race.dispatch.evading(), 16), COLD)
+		if _radio_t > 0.0:
+			_text(body, Vector2(size.x * 0.5, 134), "RADIO   " + _radio, 30, Color(INK, minf(_radio_t * 2.0, 1.0)), C)
 		if race.bust > 0.0:
 			_text(black, Vector2(size.x * 0.5, 180), "GET MOVING", 64, HOT, C)
 			draw_rect(Rect2(size.x * 0.5 - 160, 200, 320, 12), BACK)
@@ -147,6 +160,8 @@ func _gauge(c: Vehicle, at: Vector2) -> void:
 	_text(Game.font_black, at + Vector2(0, 34), str(int(absf(c.speed) * 3.6)), 104, INK, HORIZONTAL_ALIGNMENT_CENTER)
 	_text(Game.font_body, at + Vector2(0, 66), "KM/H", 26, DIM, HORIZONTAL_ALIGNMENT_CENTER)
 	_text(Game.font_bold, at + Vector2(0, 122), "R" if c.speed < -0.5 else str(c.gear), 50, HOT if f > 0.9 else INK, HORIZONTAL_ALIGNMENT_CENTER)
+	if c.tuning and c.tuning.turbo_share > 0.0:
+		draw_arc(at, 98, a0, lerpf(a0, a1, c.engine.boost), 48, HOT, 4, true)
 	if c.drafting > 0.3:
 		_text(Game.font_bold, at + Vector2(0, -64), "SLIPSTREAM", 24, Color(COLD, c.drafting), HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -161,6 +176,10 @@ func _minimap(at: Vector2) -> void:
 		var q := at + (Vector2(p.x, p.z) - _lo) * _scale
 		draw_circle(q, r + 2.5, Color(0, 0, 0, 0.7))
 		draw_circle(q, r, col)
+	for z in race.zones:
+		dot.call(race.track.at(z.s + 75.0), Color("#b26bff"), 5.0)
+	for t in race.traps:
+		dot.call(race.track.at(t.s), Color("#7dff6a"), 5.0)
 	for e in race.racers:
 		if not is_same(e, race.me):
 			dot.call(e.car.global_position, Color("#ffd23a"), 5.0)

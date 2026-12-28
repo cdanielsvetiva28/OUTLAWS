@@ -35,6 +35,17 @@ uniform vec4 centre_color : source_color = vec4(0.90, 0.62, 0.10, 1.0);
 /** Total lanes. The double centre line is only drawn for even counts. */
 uniform int lanes : hint_range(1, 12) = 4;
 
+group_uniforms simulation;
+/** Written by WaterSim: r height, b water pushed aside. */
+uniform sampler2D water_sim : filter_linear, repeat_disable, hint_default_black;
+/** xy = world XZ of the window corner, z = size in metres, 0 = no simulation. */
+uniform vec3 water_window = vec3(0.0);
+
+group_uniforms planar;
+/** Linear HDR image from PlanarMirror. */
+uniform sampler2D planar_tex : filter_linear, repeat_disable, hint_default_black;
+uniform float planar_strength : hint_range(0.0, 1.0) = 0.0;
+
 const float DASH_PERIOD = 12.0;
 const float DASH_LENGTH = 4.0;
 const float PATCH_CELL = 23.0;
@@ -177,8 +188,21 @@ void fragment() {
 	float height = n_macro.r * 0.62 + n_mid.r * 0.38;
 	height += (n_mid.g - 0.5) * 0.07 + (n_mid.b - 0.5) * 0.02 + (ao - 0.8) * 0.05;
 	height -= 0.20 * kerb + 0.09 * rut - 0.06;
+	// simulated water around the player: tyres push puddles aside and leave waves
+	vec2 wave = vec2(0.0);
+	float pushed = 0.0;
+	if (water_window.z > 0.0) {
+		vec2 wuv = (wp - water_window.xy) / water_window.z;
+		vec2 inside = step(vec2(0.0), wuv) * step(wuv, vec2(1.0));
+		if (inside.x * inside.y > 0.0) {
+			const float T = 1.0 / 256.0;
+			pushed = textureLod(water_sim, wuv, 0.0).b;
+			wave = vec2(textureLod(water_sim, wuv + vec2(T, 0.0), 0.0).r - textureLod(water_sim, wuv - vec2(T, 0.0), 0.0).r,
+					textureLod(water_sim, wuv + vec2(0.0, T), 0.0).r - textureLod(water_sim, wuv - vec2(0.0, T), 0.0).r);
+		}
+	}
 	float level = mix(0.02, 0.80, puddle_amount);
-	float depth = (level - height) * smoothstep(0.0, 0.08, puddle_amount);
+	float depth = (level - height - pushed * 0.16) * smoothstep(0.0, 0.08, puddle_amount);
 	float soft = mix(0.012, 0.085, smoothstep(0.35, 0.85, n_macro.g)) + min(px * 0.05, 0.25);
 	float puddle = smoothstep(0.0, soft, depth);
 	// soaked rim around each puddle, also on an otherwise dry road
@@ -193,6 +217,7 @@ void fragment() {
 	rough = mix(rough, 0.03, puddle);
 	ao = mix(ao, 1.0, puddle);
 	slope *= 1.0 - puddle;
+	slope += clamp(vec2(wave.x, -wave.y) * 1.6, vec2(-0.5), vec2(0.5)) * puddle;
 
 	// ---- rain rings, dropped once they are smaller than a few pixels
 	float ring = ripple_strength * max(puddle, damp * 0.12) * (1.0 - smoothstep(0.03, 0.12, px));
@@ -202,10 +227,23 @@ void fragment() {
 		slope += vec2(r.x, -r.y) * 0.34 * ring;
 	}
 
+	if (planar_strength > 0.0) {
+		float f = 0.045 + 0.955 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
+		vec2 muv = vec2(1.0 - SCREEN_UV.x, SCREEN_UV.y) + vec2(-slope.x, slope.y) * 0.06;
+		float gloss = puddle * planar_strength;
+		// the film between puddles reflects too, smeared vertically like wet asphalt does
+		vec3 sharp = textureLod(planar_tex, muv, 0.0).rgb;
+		vec3 smear = vec3(0.0);
+		for (int i = -3; i <= 3; i++) {
+			smear += textureLod(planar_tex, muv + vec2(slope.x * 0.10, float(i) * 0.022), 0.0).rgb;
+		}
+		EMISSION = min(sharp, vec3(12.0)) * f * gloss + min(smear / 7.0, vec3(6.0)) * f * damp * 0.45 * (1.0 - puddle) * planar_strength;
+	}
+
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(rough, 0.03, 1.0);
 	METALLIC = 0.0;
-	SPECULAR = mix(0.5, 0.65, puddle); // still dielectric (F0 4% to 7%), a little over real water
+	SPECULAR = mix(0.5, 0.65 * (1.0 - planar_strength), puddle); // still dielectric (F0 4% to 7%), a little over real water
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.25;
 	NORMAL_MAP = vec3(slope * 0.5 + 0.5, 1.0);

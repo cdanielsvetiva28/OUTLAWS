@@ -6,9 +6,10 @@ var _drawn := 7
 
 func _ready() -> void:
 	Game.persist = false
+	Progression.persist = false
 	AudioServer.set_bus_mute(0, true)
 	var a := OS.get_cmdline_user_args()
-	var o := {"at": "0.2", "reflect": "3", "q": "2", "frames": "40", "view": "0", "hud": "1", "speed": "42", "tab": "0", "car": "", "city": "", "side": "0", "drawn": "7"}
+	var o := {"at": "0.2", "reflect": "3", "q": "2", "frames": "40", "view": "0", "hud": "1", "speed": "42", "tab": "0", "car": "", "city": "", "side": "0", "drawn": "7", "blur": "0", "rt": "0", "sky": "0"}
 	for x in a.slice(2):
 		var kv := x.split("=")
 		o[kv[0]] = kv[1]
@@ -16,14 +17,19 @@ func _ready() -> void:
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	Game.save.quality = int(o.q)
 	Game.save.reflect = int(o.reflect)
+	Game.save.motion_blur = o.blur == "1"
+	Game.save.raytrace = o.rt == "1"
+	Game.save.sky = int(o.sky)
 	if o.car != "":
+		Progression._state.garage[o.car] = {"installedUpgrades": {}}
 		Game.save.car = o.car
 	Game.apply_video()
 	seed(3)
 	if a[0] == "menu":
 		if o.city != "":
 			Game.save.city = o.city
-		Game.save.cash = 14500
+		Progression._state.bank = 148500
+		Progression._state.rep = 5200
 		var m := Menu.new()
 		add_child(m)
 		if o.tab != "0":
@@ -79,9 +85,8 @@ func _ready() -> void:
 
 ## Only the last frames are drawn (enough for the sky, probes and GI to settle), the rest just simulate.
 func _wait(n: int) -> void:
-	var drawn := _drawn
-	RenderingServer.render_loop_enabled = false
+	get_viewport().disable_3d = true
 	for i in n:
-		if i == n - drawn:
-			RenderingServer.render_loop_enabled = true
+		if i == n - _drawn:
+			get_viewport().disable_3d = false
 		await get_tree().process_frame

@@ -7,6 +7,8 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2D wall_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D wall_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D wall_orm : filter_linear_mipmap_anisotropic, repeat_enable;
+/** 4x4 path-traced rooms: 7 homes, 5 offices, 4 shops (tools/blender/build_rooms.py). */
+uniform sampler2D rooms : source_color, filter_linear_mipmap, repeat_disable;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float sign_strength = 0.5;
@@ -30,6 +32,19 @@ vec3 hue(float h) {
 // anti-aliased box: 1 inside [lo, hi]
 float band(float x, float lo, float hi, float w) {
 	return clamp((x - lo) / w + 0.5, 0.0, 1.0) * clamp((hi - x) / w + 0.5, 0.0, 1.0);
+}
+
+// Interior mapping: intersect the room box behind the opening, then look the hit up in the render, which was taken
+// square-on from `eye` metres in front of a `win` sized window onto a room `deep` metres deep.
+vec3 interior(int tile, vec2 uv, vec3 dir, vec2 size, vec2 win, float deep, float eye, float px) {
+	vec3 d = normalize(vec3(dir.xy * win / size, max(dir.z, 0.02)));
+	vec2 p = uv * win;
+	vec2 wall = max((step(vec2(0.0), d.xy) * win - p) / (d.xy + sign(d.xy + 1e-6) * 1e-5), vec2(0.0));
+	float t = min(deep / d.z, min(wall.x, wall.y));
+	vec3 h = vec3(p, 0.0) + d * t;
+	vec2 q = clamp(0.5 + (h.xy - 0.5 * win) * eye / (eye + h.z) / win, 0.012, 0.988);
+	vec2 at = (vec2(float(tile % 4), float(tile / 4)) + vec2(q.x, 1.0 - q.y)) * 0.25;
+	return textureLod(rooms, at, clamp(log2(px * 256.0 / size.y), 0.0, 4.5)).rgb;
 }
 
 void vertex() {
@@ -102,13 +117,16 @@ void fragment() {
 			// office: whole floors light together. housing: flat by flat
 			float who = style == 0 ? h1(vec2(cell.y, seed * 7.0)) * 0.55 + h1(vec2(floor(cell.x / 4.0), cell.y) + seed) * 0.45 : h1(cell + seed * 31.0);
 			float lit = step(1.0 - mix(0.05, 0.48, night), who);
-			// a cheap room: back wall and furniture seen in parallax, bright towards the ceiling, some with blinds down
-			vec2 room = f - lo + vt.xy / max(vt.z, 0.25) * 1.6;
 			float roomh = hi.y - lo.y;
-			float inside = mix(0.22, 1.0, smoothstep(roomh * 0.15, roomh * 1.1, room.y));
-			inside *= 0.55 + 0.6 * h1(floor(room * vec2(1.1, 0.7)) + cell * 3.1 + seed);
+			float inside = 1.0;
+			// curtain walls run two panes per office
+			vec2 rs = style == 0 ? vec2(bay * 2.0, roomh) : hi - lo;
+			vec2 ruv = style == 0 ? vec2((mod(cell.x, 2.0) * bay + f.x) / rs.x, (f.y - lo.y) / roomh) : (f - lo) / rs;
+			vec2 rc = style == 0 ? vec2(floor(cell.x * 0.5), cell.y) : cell;
+			int tile = style == 0 ? 7 + int(h1(rc + 15.0 + seed) * 4.99) : int(h1(rc + 15.0 + seed) * (style == 1 ? 8.99 : 6.99));
+			vec3 room = interior(tile, clamp(ruv, 0.0, 1.0), vt, rs, vec2(2.9, 2.45), tile < 7 ? 4.1 : 5.8, 3.6, max(fw.x, fw.y)) * (tile < 7 ? 2.6 : 0.75);
 			float drop = lo.y + roomh * (1.0 - 0.75 * h1(cell + 41.0 + seed));
-			inside = mix(inside, 0.55, step(drop, f.y) * step(0.45, h1(cell + 61.0 + seed)));
+			float blind = step(drop, f.y) * step(0.62, h1(cell + 61.0 + seed));
 			inside *= 0.45 + 0.75 * h1(cell + 71.0 + seed);
 			vec3 warm = mix(vec3(1.0, 0.62, 0.30), vec3(0.85, 0.93, 1.0), step(0.6, h1(cell + 5.0 + seed)) * 0.9);
 			if (style == 0) {
@@ -119,7 +137,7 @@ void fragment() {
 			rough = mix(rough, style == 0 ? 0.06 : 0.12, win);
 			spec = mix(spec, 0.85, win);
 			metal = style == 0 ? 0.35 * win : 0.0;
-			emit = warm * mix(inside, 0.42, far) * mix(lit, mix(0.05, 0.48, night), far * 0.6) * win * mix(0.10, 1.35, night);
+			emit = mix(mix(room * mix(vec3(1.0), warm, 0.35), warm * 0.5, blind) * inside, warm * 0.42, far) * mix(lit, mix(0.05, 0.48, night), far * 0.6) * win * mix(0.10, 1.35, night);
 			nm = mix(nm, vec3(0.5, 0.5, 1.0), win);
 			// slight per-pane tilt breaks up reflections in curtain walls
 			nm.xy += (vec2(h1(cell + 11.0), h1(cell + 23.0)) - 0.5) * 0.012 * win * (1.0 - far);
@@ -132,10 +150,8 @@ void fragment() {
 			win *= 1.0 - band(fract(f.x / 1.8) * 1.8, 0.0, 0.09, fw.x) * 0.9;
 			float fascia = band(f.x, 0.2, w - 0.2, fw.x) * band(f.y, 3.35, 4.15, fw.y);
 			vec3 brand = mix(vec3(1.0), hue(h1(vec2(id, seed + 4.0))), 0.8);
-			vec2 deep = f + vt.xy / max(vt.z, 0.25) * 1.5;
-			float bits = h1(floor(deep * vec2(2.6, 2.1)) + id * 5.0 + seed);
-			vec3 shelf = mix(vec3(0.75), hue(bits), 0.45 * step(deep.y, 2.4)) * mix(0.12 + 0.55 * bits, 0.8, smoothstep(2.0, 3.4, deep.y));
-			shelf *= mix(1.0, 0.25, band(fract(deep.y / 0.62) * 0.62, 0.0, 0.07, fw.y) * step(deep.y, 2.4));
+			vec2 ws = vec2(w - 0.8, 2.6);
+			vec3 shelf = interior(12 + int(h1(vec2(id, seed + 8.0)) * 3.99), clamp((f - vec2(0.4, 0.55)) / ws, 0.0, 1.0), vt, ws, vec2(6.0, 2.9), 4.8, 7.0, max(fw.x, fw.y)) * 1.3;
 			albedo = mix(albedo, vec3(0.03), win);
 			albedo = mix(albedo, brand * 0.35, fascia);
 			rough = mix(rough, 0.08, win);

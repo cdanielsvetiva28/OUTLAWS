@@ -11,7 +11,6 @@ enum State { GRID, RUN, DONE }
 
 const RIVALS := 5
 const NAMES := ["ZOLA", "HIRO", "VIPER", "SADE", "LINDIWE", "MACK", "JIN", "AMARA"]
-const PRIZE := [6000, 4000, 2800, 1800, 1200, 800]
 
 var city_id := "lagos"
 var kind := Kind.CIRCUIT
@@ -35,16 +34,26 @@ var chain := 0.0  ## unbanked
 var multiplier := 1
 var heat := 0.0
 var bust := 0.0
+var dispatch: PoliceDispatch
+var zones: Array[Dictionary] = []
+var traps: Array[Dictionary] = []
 var wrong_way := 0.0
 
 var _chain_hold := 0.0
 var _clean := true
+var earned := 0  ## credits already paid out during this event: drift zones and speed traps
+var rep_won := 0
+var _ticket := Progression.ticket()  # one payout per event, however often the finish fires
 var _near := {}
 var _air := 0.0
 var _last_beep := 5
 var _checked := 0.0
 var _rain: GPUParticles3D
 var _rng := RandomNumberGenerator.new()
+var _mirror: PlanarMirror
+var _voice := AudioStreamPlayer.new()
+var _blur: MotionBlur
+var _rays: RayLight
 
 
 func setup(id: String, k := Kind.CIRCUIT) -> void:
@@ -53,6 +62,9 @@ func setup(id: String, k := Kind.CIRCUIT) -> void:
 
 
 func _ready() -> void:
+	_voice.bus = "SFX"
+	_voice.volume_db = -5.0
+	add_child(_voice)
 	_rng.randomize()
 	city = Game.cities[city_id]
 	laps = int(city.laps) if kind != Kind.CRUISE else 9999
@@ -63,27 +75,61 @@ func _ready() -> void:
 	builder = CityBuilder.new()
 	add_child(builder)
 	builder.build(city_id, city, track)
-	apply_quality()
 	_spawn()
+	_find_features()
+	if Game.save.police and kind != Kind.TIME_ATTACK:
+		dispatch = PoliceDispatch.new(self)
+		add_child(dispatch)
+		dispatch.radio.connect(_on_radio)
+		dispatch.escaped.connect(_on_escape)
 	_weather()
 	camera = ChaseCamera.new()
 	add_child(camera)
 	camera.follow(player)
 	camera.shot = true
 	camera.current = true
+	if RenderingServer.get_rendering_device() and float(city.puddles) > 0.0:
+		add_child(WaterSim.new(self))
+	apply_quality()
 
 
 func apply_quality() -> void:
 	var r: int = Game.save.reflect
 	rig.apply(Game.save.quality, r as EnvironmentRig.Reflect)
-	builder.show_probes(r == EnvironmentRig.Reflect.PROBES or r == EnvironmentRig.Reflect.HYBRID)
+	builder.show_probes(r == EnvironmentRig.Reflect.PROBES or r >= EnvironmentRig.Reflect.HYBRID)
+	if RenderingServer.get_rendering_device() == null:
+		return
+	var planar := r == EnvironmentRig.Reflect.PLANAR
+	if planar and _mirror == null:
+		_mirror = PlanarMirror.new()
+		add_child(_mirror)
+		_mirror.setup(rig.env)
+		_mirror.apply_to(builder.road_material)
+	elif not planar and _mirror:
+		_mirror.apply_to(builder.road_material, false)
+		_mirror.queue_free()
+		_mirror = null
+	var fx: Array[CompositorEffect] = []
+	_rays = null
+	if Game.save.raytrace and RayLight.supported():
+		_rays = RayLight.new(builder.ray_triangles())
+		_rays.sun_dir = rig.sun.global_basis.z
+		_rays.sun_energy = city.sun_energy
+		_rays.sun_color = rig.sun.light_color
+		_rays.night = city.night
+		fx.append(_rays)
+	if Game.save.motion_blur:
+		fx.append(MotionBlur.new())
+	var comp := Compositor.new()
+	comp.compositor_effects = fx
+	camera.compositor = comp
 
 
 func _wet_grip() -> float:
 	return 1.0 - 0.16 * float(city.wetness)
 
 
-func _make(id: String, colour: Color, nm: String, ups := {}, is_player := false) -> Dictionary:
+func make_car(id: String, colour: Color, nm: String, ups := {}, is_player := false) -> Dictionary:
 	var v := Vehicle.new()
 	v.is_player = is_player
 	v.setup(id, colour, ups)
@@ -94,25 +140,29 @@ func _make(id: String, colour: Color, nm: String, ups := {}, is_player := false)
 		glow = Color(Game.GLOWS[Game.save.glow])
 	elif id != "police" and _rng.randf() < 0.6:
 		glow = Color(Game.GLOWS[_rng.randi_range(1, Game.GLOWS.size() - 1)])
-	v.visual.equip(clampf(float(city.night) + 0.35 * float(city.rain), 0.0, 1.0), is_player, glow)
+	v.visual.equip(clampf(float(city.night) + 0.35 * float(city.rain), 0.0, 1.0), is_player, glow, float(city.wetness) * clampf(float(city.puddles) * 2.4, 0.0, 1.0))
 	v.visual.paint_mat.set_shader_parameter("rain", city.rain)
 	return {"car": v, "name": nm, "s": 0.0, "lat": 0.0, "dist": 0.0, "lap": 0, "lap_start": 0.0, "best": INF, "done": 0.0, "driver": null, "place": 1}
 
 
 func _spawn() -> void:
 	var rivals := RIVALS if kind == Kind.CIRCUIT else 0
-	var ids: Array = Game.cars.keys().filter(func(k: String) -> bool: return not Game.cars[k].get("hidden", false))
+	# rivals come from around the player's own pace, so a starter car never lines up against a hypercar
+	var my_top: float = Game.cars[Game.save.car].top
+	var ids: Array = Game.cars.keys().filter(func(k: String) -> bool: return Game.cars[k].tier > 0)
+	ids.sort_custom(func(a: String, b: String) -> bool: return absf(Game.cars[a].top - my_top) < absf(Game.cars[b].top - my_top))
+	ids = ids.slice(0, 14)
 	var names := NAMES.duplicate()
 	names.shuffle()
 	for i in rivals + 1:
 		var is_me := i == rivals
 		var e: Dictionary
 		if is_me:
-			e = _make(Game.save.car, Color(Game.PAINTS[Game.save.paint]), "YOU", Game.upgrades_for(Game.save.car), true)
+			e = make_car(Game.save.car, Color(Game.PAINTS[Game.save.paint]), "YOU", Progression.upgrades(Game.save.car), true)
 			player = e.car
 			me = e
 		else:
-			e = _make(ids[_rng.randi() % ids.size()], Color(Game.PAINTS[_rng.randi() % Game.PAINTS.size()]), names[i], {"engine": Game.save.difficulty})
+			e = make_car(ids[_rng.randi() % ids.size()], Color(Game.PAINTS[_rng.randi() % Game.PAINTS.size()]), names[i], {"engine": Game.save.difficulty, "tyres": Game.save.difficulty})
 			var d := Driver.new(e.car, track, [0.86, 0.95, 1.03][Game.save.difficulty] - 0.022 * i + 0.03)
 			e.driver = d
 			e.car.add_child(d)
@@ -134,17 +184,24 @@ func _spawn() -> void:
 			var way := 1.0 if i % 2 == 0 else -1.0
 			t.setup(track, Game.START_LINE + 260.0 + i * (track.length - 320.0) / n, side * way * _rng.randf_range(4.8, 5.6), way, Color(city.traffic[_rng.randi() % city.traffic.size()]))
 			traffic.append(t)
-	_share()
+	share_cars()
 
 
-func _share() -> void:
+func share_cars() -> void:
 	var all: Array = []
 	for e in racers + cops:
 		all.append(e.car)
 	all.append_array(traffic)
 	for e in racers + cops:
-		if e.driver:
+		if e.driver is Driver:
 			e.driver.others = all
+
+
+func _on_radio(id: StringName, _text: String) -> void:
+	var p := "res://assets/audio/radio/%s.wav" % id
+	if ResourceLoader.exists(p):
+		_voice.stream = load(p)
+		_voice.play()
 
 
 func _weather() -> void:
@@ -183,6 +240,20 @@ func _weather() -> void:
 
 
 func _process(_dt: float) -> void:
+	if _mirror and player:
+		var f := track.frame(me.s)
+		_mirror.plane_point = f.origin + Vector3.UP * 0.06
+		_mirror.plane_normal = f.basis.y
+	if _rays:
+		var boxes: Array[Transform3D] = []
+		var all: Array = []
+		all.append_array(traffic)
+		for e in racers + cops:
+			all.append(e.car)
+		for c: Node3D in all:
+			# a little smaller than the body, so the paint does not shadow itself
+			boxes.append(c.get_global_transform_interpolated() * Transform3D(Basis.from_scale(Vector3(1.5, 0.65, 3.9)), Vector3(0, 0.28, 0)))
+		_rays.set_cars(boxes)
 	if _rain and camera:
 		_rain.global_position = camera.global_position + Vector3(0, 13, 0) + player.linear_velocity * 0.45
 
@@ -217,6 +288,7 @@ func _physics_process(dt: float) -> void:
 		_score(dt)
 		_draft(dt)
 		_police(dt)
+		_features(dt)
 		_recover(dt)
 	_recycle_traffic()
 
@@ -369,7 +441,7 @@ func _on_hit(impulse: float, other: Node) -> void:
 		return
 	if other is TrafficCar and not other.struck:
 		other.strike(player)
-		heat = minf(heat + 0.55, 5.0)
+		_heat_up(0.55)
 		impulse = maxf(impulse, 12.0)
 	if impulse > 7.0:
 		Game.play("crash", clampf(linear_to_db(impulse / 60.0), -24.0, -4.0), randf_range(0.85, 1.15))
@@ -384,51 +456,122 @@ func _on_hit(impulse: float, other: Node) -> void:
 # --- police -----------------------------------------------------------------
 
 func _police(dt: float) -> void:
-	if not Game.save.police or kind == Kind.TIME_ATTACK:
+	if dispatch == null:
 		return
-	if absf(player.speed) > 45.0:
-		heat = minf(heat + dt * 0.022, 5.0)
-	var want := int(heat) if clock > 14.0 else 0
-	if cops.size() < mini(want, 3):
-		_add_cop()
+	if not dispatch.standing_down:
+		if absf(player.speed) > 45.0:
+			_heat_up(dt * 0.022)
+		elif heat >= 1.0 and dispatch.unseen < 0.5:
+			_heat_up(dt * 0.010)  # simply staying in the chase raises it too
 	var near := false
-	for i in range(cops.size() - 1, -1, -1):
-		var c := cops[i]
+	for c in cops:
 		_advance(c)
-		var d: float = c.car.global_position.distance_to(player.global_position)
-		near = near or d < 9.0
-		if d > 330.0 or c.car.upside_down():
-			c.car.queue_free()
-			cops.remove_at(i)
-			heat = maxf(heat - 0.8, 0.0)
-			award("LOST A TAIL", 800)
-			_share()
+		near = near or c.car.global_position.distance_to(player.global_position) < 9.0
 	if near and absf(player.speed) < 4.0:
 		bust += dt / 3.2
 		if bust >= 1.0:
+			dispatch.say(&"busted", "Suspect is in custody.", true)
 			finish("BUSTED")
 	else:
 		bust = maxf(bust - dt * 0.8, 0.0)
 
 
-func _add_cop() -> void:
-	var c := _make("police", Color("#0b0d12"), "POLICE")
-	var s := fposmod(me.s - 75.0 - 18.0 * cops.size(), track.length)
-	for e in racers:
+func _heat_up(x: float) -> void:
+	heat = minf(heat + x * (0.6 if player.upgrades.plates > 0 else 1.0), 5.9)
+
+
+func _on_escape(level: int, seconds: float) -> void:
+	var rep := Progression.escape_rep(level, int(seconds))
+	rep_won += rep
+	if not autopilot:
+		Progression.earn(0, rep, Progression.ticket())
+	message.emit("ESCAPED   +%d REP" % rep, 2.6)
+
+
+## Navigation for a police unit starting at a point.
+func make_nav(at: Vector3) -> Nav:
+	return Nav.TrackNav.new(track, track.project(at).x)
+
+
+## Where the next unit enters: [transform, velocity], behind the player and clear of other cars.
+func police_entry(n: int) -> Array:
+	var s := fposmod(me.s - 75.0 - 18.0 * n, track.length)
+	for e in racers + cops:
 		if absf(fposmod(e.s - s + 20.0, track.length) - 20.0) < 10.0:
 			s = fposmod(s - 22.0, track.length)
-	c.car.place(track.frame(s, 0.0, 0.15), track.dir(s) * minf(absf(player.speed) + 6.0, 50.0))
-	c.car.locked = false
-	c.s = s
-	var d := Driver.new(c.car, track, 1.0)
-	d.mode = Driver.Mode.PURSUE
-	d.target = player
-	d.progress = s
-	c.driver = d
-	c.car.add_child(d)
-	cops.append(c)
-	_share()
-	message.emit("POLICE", 1.6)
+	return [track.frame(s, 0.0, 0.15), track.dir(s) * minf(absf(player.speed) + 6.0, 50.0)]
+
+
+## Places across the road ahead for a roadblock of `n` slots; the last one stays open.
+func block_spots(ahead: float, n: int) -> Array:
+	var s := fposmod(me.s + ahead, track.length)
+	# on a straight, or there is no fair way through
+	var tries := 0
+	while track.speed[int(s / track.step) % track.count] < 42.0:
+		s = fposmod(s + 20.0, track.length)
+		tries += 1
+		if tries > 12:
+			return []
+	var lanes := [-5.2, 0.0, 5.2] if n >= 3 else [-4.2, 4.2]
+	lanes.shuffle()
+	return lanes.map(func(x: float) -> Dictionary: return {"at": track.frame(s, x, 0.12), "offset": x})
+
+
+# --- drift zones and speed traps ----------------------------------------------
+
+## Picked from the circuit's own shape: the two twistiest stretches and the two fastest points.
+func _find_features() -> void:
+	var win := int(150.0 / track.step)
+	var bend := []
+	for i in track.count:
+		var sum := 0.0
+		for k in range(0, win, 3):
+			sum += absf(track.line_curvature(i + k))
+		bend.append([sum, i * track.step])
+	bend.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var far := func(s: float, list: Array, gap: float) -> bool:
+		return list.all(func(o: Dictionary) -> bool: return absf(fposmod(s - o.s + track.length * 0.5, track.length) - track.length * 0.5) > gap)
+	for b: Array in bend:
+		if zones.size() < 2 and far.call(b[1], zones, 500.0) and b[1] > Game.START_LINE + 60.0 and b[1] < track.length - 180.0:
+			zones.append({"s": b[1], "end": b[1] + 150.0, "points": 0.0, "lap": -1})
+	bend.reverse()
+	for b: Array in bend:
+		var mid: float = fposmod(b[1] + 130.0, track.length)
+		if traps.size() < 2 and far.call(mid, traps, 700.0) and far.call(mid, zones, 200.0) and absf(mid - Game.START_LINE) > 150.0:
+			traps.append({"s": mid, "target": 170, "lap": -1, "was": 0.0})
+
+
+func _features(dt: float) -> void:
+	var s: float = me.s
+	for z in zones:
+		var inside: bool = s > z.s and s < z.end
+		if inside and player.drifting and absf(player.speed) > 9.0:
+			z.points += absf(player.drift_angle) * absf(player.speed) * dt * 0.62
+		elif not inside and z.points > 0.0:
+			var pay := Progression.drift_pay(int(z.points))
+			if pay > 0 and z.lap != me.lap:
+				z.lap = me.lap
+				_pay(pay, "DRIFT ZONE")
+			z.points = 0.0
+	for t in traps:
+		var off := fposmod(s - t.s + track.length * 0.5, track.length) - track.length * 0.5
+		if t.was < 0.0 and off >= 0.0 and off < 20.0 and t.lap != me.lap:
+			t.lap = me.lap
+			var kmh := int(player.speed * 3.6)
+			var pay := Progression.trap_pay(kmh, t.target)
+			_heat_up(0.12 if kmh > t.target else 0.0)
+			if pay > 0:
+				_pay(pay, "SPEED TRAP %d KM/H" % kmh)
+			else:
+				message.emit("%d KM/H   NEED %d" % [kmh, t.target], 1.4)
+		t.was = off
+
+
+func _pay(credits: int, what: String) -> void:
+	earned += credits
+	if not autopilot:
+		Progression.earn(credits, 0, Progression.ticket())
+	message.emit("%s   +$%d" % [what, credits], 1.8)
 
 
 # --- housekeeping -----------------------------------------------------------
@@ -465,17 +608,9 @@ func finish(how: String) -> void:
 	state = State.DONE
 	_bank()
 	camera.shot = true
-	var prize := 0
-	if how == "FINISHED":
-		if kind == Kind.CIRCUIT:
-			prize = PRIZE[mini(me.place - 1, PRIZE.size() - 1)]
-		else:
-			prize = 1500
-	else:
+	if how != "FINISHED":
 		kudos /= 2
-	var cash := prize + kudos / 10
+	var cash := earned + Progression.race_pay(me.place, kudos, kind) if how == "FINISHED" else earned + kudos / 10
 	if not autopilot:
-		Game.save.cash += cash
-		Game.save.rep += kudos
-		Game.store()
-	finished.emit({"how": how, "place": me.place, "time": clock, "best": me.best, "kudos": kudos, "cash": cash, "prize": prize})
+		Progression.earn(cash - earned, 0, _ticket)
+	finished.emit({"how": how, "place": me.place, "time": clock, "best": me.best, "kudos": kudos, "cash": cash, "rep": rep_won})

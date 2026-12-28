@@ -16,6 +16,10 @@ uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.4;
 uniform float cloud_density = 0.028;
 uniform float cloud_time = 0.0;
 uniform int cloud_steps = 40;
+/** Panorama with the sun on its centre column (tools/sky/export_hdri.py). */
+uniform sampler2D hdri : filter_linear_mipmap, repeat_enable;
+/** 0 procedural, 1 HDRI in reflections and ambient only, 2 HDRI everywhere. */
+uniform int hdri_mode = 0;
 
 const float BASE = 1100.0;
 const float TOP = 2500.0;
@@ -101,9 +105,16 @@ float hash(vec3 p) {
 	return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
 }
 
+vec3 photo(vec3 d) {
+	float a = atan(d.x, -d.z) - atan(sun_dir.x, -sun_dir.z);
+	return textureLod(hdri, vec2(a / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI), 0.0).rgb * sky_energy;
+}
+
 void sky() {
 	vec3 d = EYEDIR;
-	if (AT_HALF_RES_PASS) {
+	if (hdri_mode == 2 || (hdri_mode == 1 && AT_CUBEMAP_PASS)) {
+		COLOR = AT_HALF_RES_PASS ? vec3(0.0) : photo(d) + city_glow * exp(-max(d.y, 0.0) * 7.0);
+	} else if (AT_HALF_RES_PASS) {
 		vec4 c = clouds(d, cloud_steps, fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715)))));
 		COLOR = c.rgb;
 		ALPHA = c.a;

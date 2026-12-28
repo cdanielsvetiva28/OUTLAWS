@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="CarTuning" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/car_tuning.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+peak_slip = 7.0
+shape_c = 1.4
+load_sensitivity = 0.16
+spring_front = 1.75
+spring_rear = 1.65
+damping = 0.55
+anti_roll_front = 0.6
+anti_roll_rear = 0.5
+camber_front = -1.6
+camber_rear = -1.2
+downforce_front = 0.6
+downforce_rear = 0.7
+shift_up_time = 0.19
+shift_down_time = 0.14
+ratio_spread = 4.0
+drift_assist = 0.75
+drift_angle_max = 46.0
+drift_rear_grip = 0.76
+traction_control = 0.55
+torque_curve = PackedVector2Array(0, 0.75, 0.2, 0.93, 0.45, 1, 0.7, 0.95, 0.88, 0.84, 1, 0.66)

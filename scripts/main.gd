@@ -108,8 +108,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			var video := func() -> void:
 				Game.apply_video()
 				race.apply_quality()
-			r.pick("QUALITY", "quality", Game.QUALITY, video)
-			r.pick("REFLECTIONS", "reflect", Game.REFLECT, video)
+			r.video(video)
 			r.amount("MUSIC", "music", Game.apply_audio)
 			r.amount("EFFECTS", "sfx", Game.apply_audio)
 			r.action("GARAGE", open_menu)
@@ -131,7 +130,7 @@ func _results(r: Dictionary) -> void:
 	var title: String = r.how
 	if r.how == "FINISHED" and race.kind == Race.Kind.CIRCUIT:
 		title = "YOU WIN" if r.place == 1 else "%d%s PLACE" % [r.place, ["ST", "ND", "RD"][r.place - 1] if r.place < 4 else "TH"]
-	var rows := _panel(title, ["TIME   " + Game.clock(r.time), "BEST LAP   " + Game.clock(r.best), "KUDOS   %d" % r.kudos, "PAYOUT   $%d" % r.cash])
+	var rows := _panel(title, ["TIME   " + Game.clock(r.time), "BEST LAP   " + Game.clock(r.best), "KUDOS   %d" % r.kudos, "PAYOUT   $%s" % Menu.money(r.cash), "STREET REP   +%d" % r.rep])
 	var city := race.city_id
 	var kind := race.kind
 	rows.action("RACE AGAIN", func() -> void: start_race(city, kind))

@@ -5,9 +5,9 @@ const START_LINE := 78.0
 const SAVE := "user://outlaws.json"
 const PAINTS := ["#b0121b", "#e0560c", "#e8b400", "#0f7a45", "#0a5fb8", "#2b1c6b", "#c01a6b", "#d9dbe0", "#5b6068", "#0a0a0c"]
 const GLOWS := ["#00000000", "#19c8ff", "#ff2bd0", "#38ff6a", "#ff5a12", "#8a4bff"]
-const UPGRADE_COST := [4000, 9000, 18000]
 const QUALITY := ["LOW", "MEDIUM", "HIGH", "ULTRA"]
-const REFLECT := ["SCREEN SPACE", "PROBES", "SDFGI", "HYBRID"]
+const REFLECT := ["SCREEN SPACE", "PROBES", "SDFGI", "HYBRID", "PLANAR"]
+const SKIES := ["VOLUMETRIC", "HDRI PHOTO"]
 
 var cities: Dictionary
 var cars: Dictionary
@@ -15,9 +15,9 @@ var font_body: Font
 var font_bold: Font
 var font_black: Font
 var save := {
-	"cash": 0, "rep": 0, "car": "shango", "city": "lagos", "mode": 0, "paint": 0, "glow": 1,
+	"car": "sable", "city": "lagos", "mode": 0, "paint": 0, "glow": 1,
 	"clearcoat": 1.0, "coat_gloss": 0.95, "flake": 0.35, "police": true, "traffic": true, "difficulty": 1,
-	"quality": 2, "reflect": 3, "music": 0.6, "sfx": 0.9, "best": {}, "upgrades": {},
+	"quality": 2, "reflect": 3, "sky": 0, "motion_blur": true, "raytrace": false, "music": 0.6, "sfx": 0.9, "best": {},
 }
 var persist := true
 var _sounds := {}
@@ -26,7 +26,7 @@ var _smoke: StandardMaterial3D
 
 func _ready() -> void:
 	cities = JSON.parse_string(FileAccess.get_file_as_string("res://data/cities.json"))
-	cars = JSON.parse_string(FileAccess.get_file_as_string("res://data/cars.json"))
+	cars = Progression.catalogue
 	font_body = load("res://assets/fonts/barlow-condensed-latin-500-normal.woff2")
 	font_bold = load("res://assets/fonts/barlow-condensed-latin-700-normal.woff2")
 	font_black = load("res://assets/fonts/barlow-condensed-latin-800-italic.woff2")
@@ -49,16 +49,17 @@ func _load() -> void:
 			if d.has(k) and (typeof(d[k]) == typeof(save[k]) or (d[k] is float and save[k] is int)):
 				save[k] = int(d[k]) if save[k] is int else d[k]
 	# a hand-edited or old save must not be able to break the menus
-	if not cars.has(save.car) or cars[save.car].get("hidden", false):
-		save.car = "shango"
+	if not Progression.owns(save.car):
+		save.car = Progression.starter
 	if not cities.has(save.city):
 		save.city = "lagos"
 	save.paint = clampi(save.paint, 0, PAINTS.size() - 1)
 	save.glow = clampi(save.glow, 0, GLOWS.size() - 1)
 	save.quality = clampi(save.quality, 0, 3)
-	save.reflect = clampi(save.reflect, 0, 3)
+	save.reflect = clampi(save.reflect, 0, 4)
+	save.sky = clampi(save.sky, 0, 1)
 	save.difficulty = clampi(save.difficulty, 0, 2)
-	save.mode = clampi(save.mode, 0, 2)
+	save.mode = clampi(save.mode, 0, 3)
 
 
 func store() -> void:
@@ -67,22 +68,6 @@ func store() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(save))
-
-
-func upgrades_for(car: String) -> Dictionary:
-	var u: Dictionary = save.upgrades.get(car, {})
-	return {"engine": clampi(int(u.get("engine", 0)), 0, 3), "tyres": clampi(int(u.get("tyres", 0)), 0, 3), "nitro": clampi(int(u.get("nitro", 0)), 0, 3)}
-
-
-func buy(car: String, part: String) -> bool:
-	var u := upgrades_for(car)
-	if u[part] >= 3 or save.cash < UPGRADE_COST[u[part]]:
-		return false
-	save.cash -= UPGRADE_COST[u[part]]
-	u[part] += 1
-	save.upgrades[car] = u
-	store()
-	return true
 
 
 func apply_audio() -> void:

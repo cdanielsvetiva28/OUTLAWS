@@ -4,6 +4,7 @@ Car space (Blender): X = width, +Y = forward, Z = up, ground at z=0. glTF export
 Each GLB holds two nodes, `Body` and `Wheel` (one wheel at the origin, outer face towards +X), so a
 downloaded Sketchfab car can be dropped in by renaming its nodes the same way (docs/ASSETS.md).
 """
+import json
 import math
 import os
 import sys
@@ -56,6 +57,36 @@ CARS = {
 }
 
 
+def derive(base, dx=1., dy=1., dz=1., lift=0., **over):
+    """A new body from an existing one: width, length and height scales plus swapped details."""
+    c = {k: (dict(v) if isinstance(v, dict) else v) for k, v in CARS[base].items()}
+    c['body'] = [(y*dy, w*dx, *[lift+z*dz for z in zz]) for y, w, *zz in c['body']]
+    k = c['cabin']
+    c['cabin'] = {n: v*dy if n in ('cowl', 'roof_f', 'roof_r', 'tail') else v*dx if n[0] == 'w' else lift+v*dz for n, v in k.items()}
+    c['axles'] = tuple(round(a*dy, 3) for a in c['axles'])
+    c['track'] = round(c['track']*dx, 3)
+    g = c['grille']
+    c['grille'] = (g[0]*dx, lift+g[1]*dz, lift+g[2]*dz)
+    c['cabin'].update(over.pop('cab', {}))
+    c.update(over)
+    return c
+
+
+CARS.update(
+    sable=derive('kaze', .97, .98, 1.05, spoiler='none', rim='five', head='slot', tail='bars'),
+    sable_sedan=derive('kaze', .97, 1.05, 1.10, spoiler='none', rim='ten', head='sweep', tail='bars', cab=dict(roof_r=-1.05, tail=-1.86)),
+    kaze_wide=derive('kaze', 1.05, 1.02, .97, spoiler='wing', rim='blade', head='sweep', tail='line'),
+    shango_long=derive('shango', 1.02, 1.05, .96, spoiler='duck', rim='ten', head='round', tail='line'),
+    veld_city=derive('veld', .95, .95, 1.02, spoiler='none', rim='five', scoop=False, head='sweep', tail='rings'),
+    mirage_spider=derive('mirage', 1.0, .97, .95, spoiler='none', rim='five', head='slot', tail='rings'),
+    mirage_long=derive('mirage', 1.03, 1.06, .94, spoiler='low', rim='ten', head='sweep', tail='bars'),
+    police=derive('shango'),
+    police_suv=derive('veld', 1.08, 1.17, 1.16, .10, r=.41, w=.29, rim='five', spoiler='none', scoop=False, head='slot', tail='bars',
+                      cab=dict(roof_r=-1.75, tail=-2.16)),
+    police_tac=derive('mirage', 1.0, 1.04, 1.04, rim='blade', spoiler='low'),
+)
+
+
 def mats():
     return dict(
         paint=mat('Paint', (.6, .02, .02), .3, .4, coat=1.0), glass=mat('Glass', (.01, .012, .015), .04, 0),
@@ -83,7 +114,7 @@ def loft_body(c, m):
             f.append(tuple(dict.fromkeys((a, b, b2, a2))))
     o = obj_from('Body', v, f, m['paint'])
     recalc(o)
-    apply_mod(o, 'SUBSURF', levels=3, render_levels=3)
+    apply_mod(o, 'SUBSURF', levels=4, render_levels=4)
     return o
 
 
@@ -146,7 +177,7 @@ def cabin(c, m):
             e[cr] = .55
     bm.to_mesh(o.data)
     bm.free()
-    apply_mod(o, 'SUBSURF', levels=2, render_levels=2)
+    apply_mod(o, 'SUBSURF', levels=3, render_levels=3)
     return o
 
 
@@ -267,6 +298,15 @@ def details(c, m, skin):
     parts += ln('x', 1, [(d0, zs), (d0-.02, .45), (d0-.10, zl), (d1+.12, zl), (d1, .50), (d1+.02, zs)], m['black'])
     parts += q('x', 1, [(d1+.10, zs-.095), (d1+.27, zs-.095), (d1+.27, zs-.07), (d1+.10, zs-.07)], m['black'], 6, 2, .014)
     parts += q('x', 1, [(ya-.02, .52), (ya-.16, .50), (ya-.18, .58), (ya-.02, .62)], m['black'], 4, 3, .004)
+    # bumper joints, sill joint, crease, fuel door, tow eye
+    fa, ra = c['axles'][0]+c['r']*1.16, c['axles'][1]-c['r']*1.16
+    parts += ln('x', 1, [(fa, b[2][3]+.12), (b[2][0]-.02, b[2][3]+.17)], m['black'], .006)
+    parts += ln('x', 1, [(ra, b[-3][3]+.12), (b[-3][0]-.10, b[-3][3]+.17)], m['black'], .006)
+    parts += ln('x', 1, [(ya, sz+.085), (yb, sz+.085)], m['black'], .006)
+    fy, fz = c['axles'][1]+.05, b[-4][4]-.13
+    parts += ln('x', 1, [(fy-.07, fz-.06), (fy+.07, fz-.06), (fy+.07, fz+.06), (fy-.07, fz+.06), (fy-.07, fz-.06)], m['black'], .005, )[::2]
+    parts += ln('y', -1, [(-.74, z1-.235), (.74, z1-.235)], m['black'], .006, False)
+    parts += q('y', 1, [(.40, zf[2]+.20), (.45, zf[2]+.20), (.45, zf[2]+.25), (.40, zf[2]+.25)], m['black'], 2, 2, .006, False)
     # hood / boot shut lines
     hy = b[2][0]
     parts += ln('z', 1, [(.0, hy), (.62, hy-.02), (.72, hy-.35), (.70, k['cowl']+.10)], m['black'])
@@ -310,7 +350,7 @@ def details(c, m, skin):
             y = k['roof_r']-.42-i*.17
             z = k['roof']-.05-(k['roof_r']-y)*.26
             parts.append(box('louvre', (0, y, z+.03), (.74-i*.03, .11, .014), m['black'], .004, rot=(math.radians(16), 0, 0)))
-    else:
+    elif c['spoiler'] == 'roof':
         parts.append(box('roofsp', (0, k['roof_r']-.14, k['roof']-.035), (1.16, .34, .035), m['paint'], .014, rot=(math.radians(7), 0, 0)))
     return parts
 
@@ -338,7 +378,8 @@ def wheel(c, m):
     return join(p, 'Wheel')
 
 
-def build(name, police=False):
+def build(name):
+    police = name.startswith('police')
     reset()
     c = CARS[name]
     m = mats()
@@ -356,7 +397,7 @@ def build(name, police=False):
         parts += skin.quad('x', 1, [(.55, .40), (-.75, .40), (-.75, .74), (.55, .74)], mat('Livery', (.85, .86, .88), .35), 26, 8, .0015)
     b = join([body, cab]+parts, 'Body')
     os.makedirs(OUT, exist_ok=True)
-    export(os.path.join(OUT, ('police' if police else name)+'.glb'), [b, wheel(c, m)])
+    export(os.path.join(OUT, name+'.glb'), [b, wheel(c, m)])
 
 
 def build_van():
@@ -378,7 +419,15 @@ def build_van():
     export(os.path.join(OUT, 'van.glb'), [join(p, 'Body'), wheel(dict(r=.33, w=.2, rim='five'), m)])
 
 
+def write_dims():
+    """data/bodies.json: wheel positions for the physics, straight from the same tables."""
+    d = {n: dict(wheelbase=round(c['axles'][0]-c['axles'][1], 3), axles=[-c['axles'][0], -c['axles'][1]], track=c['track'], radius=c['r'],
+                 length=round(c['body'][0][0]-c['body'][-1][0], 2), height=round(c['cabin']['roof'], 2)) for n, c in CARS.items()}
+    with open(os.path.join(OUT, '..', '..', 'data', 'bodies.json'), 'w') as f:
+        f.write('{\n'+',\n'.join(f'  {json.dumps(k)}: {json.dumps(v)}' for k, v in d.items())+'\n}\n')
+
+
 if __name__ == '__main__':
-    want = sys.argv[1:] or list(CARS)+['police', 'van']
-    for n in want:
-        build('shango', True) if n == 'police' else build_van() if n == 'van' else build(n)
+    write_dims()
+    for n in sys.argv[1:] or list(CARS)+['van']:
+        build_van() if n == 'van' else build(n) if n in CARS else None

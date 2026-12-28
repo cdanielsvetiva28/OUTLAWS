@@ -1,0 +1,16 @@
+{
+  "shango": {"wheelbase": 2.8, "axles": [-1.42, 1.38], "track": 0.82, "radius": 0.345, "length": 4.7, "height": 1.34},
+  "kaze": {"wheelbase": 2.54, "axles": [-1.28, 1.26], "track": 0.8, "radius": 0.325, "length": 4.38, "height": 1.27},
+  "mirage": {"wheelbase": 2.64, "axles": [-1.36, 1.28], "track": 0.86, "radius": 0.345, "length": 4.46, "height": 1.13},
+  "veld": {"wheelbase": 2.46, "axles": [-1.22, 1.24], "track": 0.8, "radius": 0.335, "length": 3.94, "height": 1.45},
+  "sable": {"wheelbase": 2.489, "axles": [-1.254, 1.235], "track": 0.776, "radius": 0.325, "length": 4.29, "height": 1.33},
+  "sable_sedan": {"wheelbase": 2.667, "axles": [-1.344, 1.323], "track": 0.776, "radius": 0.325, "length": 4.6, "height": 1.4},
+  "kaze_wide": {"wheelbase": 2.591, "axles": [-1.306, 1.285], "track": 0.84, "radius": 0.325, "length": 4.47, "height": 1.23},
+  "shango_long": {"wheelbase": 2.94, "axles": [-1.491, 1.449], "track": 0.836, "radius": 0.345, "length": 4.93, "height": 1.29},
+  "veld_city": {"wheelbase": 2.337, "axles": [-1.159, 1.178], "track": 0.76, "radius": 0.335, "length": 3.74, "height": 1.48},
+  "mirage_spider": {"wheelbase": 2.561, "axles": [-1.319, 1.242], "track": 0.86, "radius": 0.345, "length": 4.33, "height": 1.07},
+  "mirage_long": {"wheelbase": 2.799, "axles": [-1.442, 1.357], "track": 0.886, "radius": 0.345, "length": 4.73, "height": 1.06},
+  "police": {"wheelbase": 2.8, "axles": [-1.42, 1.38], "track": 0.82, "radius": 0.345, "length": 4.7, "height": 1.34},
+  "police_suv": {"wheelbase": 2.878, "axles": [-1.427, 1.451], "track": 0.864, "radius": 0.41, "length": 4.61, "height": 1.78},
+  "police_tac": {"wheelbase": 2.745, "axles": [-1.414, 1.331], "track": 0.86, "radius": 0.345, "length": 4.64, "height": 1.18}
+}

@@ -91,5 +91,14 @@ func amount(label: String, key: String, after := Callable()) -> Row:
 			after.call())
 
 
+func video(after: Callable) -> void:
+	pick("QUALITY", "quality", Game.QUALITY, after)
+	pick("REFLECTIONS", "reflect", Game.REFLECT, after)
+	pick("SKY", "sky", Game.SKIES, after)
+	toggle("MOTION BLUR", "motion_blur", after)
+	if RayLight.supported():
+		toggle("RAY TRACED LIGHT", "raytrace", after)
+
+
 func start() -> void:
 	(get_child(0) as Control).grab_focus.call_deferred()
