@@ -1,5 +1,8 @@
 # Textures
 
+The game ships photo scans from Poly Haven (CC0) for the three surfaces: `python3 tools/textures/fetch_scans.py`.
+`gen_pbr.py` makes the generated versions, and `puddle_noise.png`. **Running it overwrites the scans.**
+
 Regenerate every set (about 10 s, needs `numpy` and `Pillow`; output is identical each run):
 
     python3 tools/textures/gen_pbr.py            # writes assets/textures/

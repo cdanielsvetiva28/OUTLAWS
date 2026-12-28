@@ -3,7 +3,8 @@
 | What | Source | Licence |
 |---|---|---|
 | Cars, landmarks, room pictures | `tools/blender/*.py` (Python module `bpy`) | original |
-| Asphalt, paving, concrete | `tools/textures/gen_pbr.py` | original |
+| Asphalt, paving, concrete | Poly Haven scans `asphalt_04`, `concrete_pavement`, `concrete_wall_008`, fetched by `tools/textures/fetch_scans.py` | CC0 |
+| Puddle noise | `tools/textures/gen_pbr.py` | original |
 | Sound effects, music, radio | `tools/audio/*.py`; voices from espeak-ng | original recordings of generated sound |
 | Sky photos in `assets/sky` | Poly Haven, through the npm package `@pmndrs/assets` | CC0 |
 | Barlow Condensed | `assets/fonts/OFL.txt` | SIL OFL 1.1 |
