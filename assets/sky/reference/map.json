@@ -1,0 +1,10 @@
+{
+  "lagos":        {"photo": "sky.exr"},
+  "johannesburg": {"photo": "park.exr", "sun_elev": 16},
+  "tokyo":        {"photo": "night.exr", "night": true, "sun_elev": 38},
+  "beijing":      {"photo": "sunrise.exr", "sun_elev": 12},
+  "shanghai":     {"photo": "venice.exr", "sun_elev": 8},
+  "london":       {"photo": "city.exr", "overcast": true, "sun_elev": 35},
+  "dubai":        {"photo": "dawn.exr", "sun_elev": 9},
+  "new_york":     {"photo": "sunset.exr", "sun_elev": 9}
+}
